@@ -32,6 +32,7 @@ public partial class MainWindow : Window
             var scene = _scenes[i - 1];
             _hotkeys.RegisterFunctionKey(i, () => Dispatcher.Invoke(() => ActivateScene(scene)));
         }
+        if (_scenes.Count > 0) SceneList.SelectedIndex = 0;
         Closed += (_, _) => _hotkeys.Dispose();
     }
 

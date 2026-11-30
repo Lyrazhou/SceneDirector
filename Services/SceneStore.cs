@@ -27,7 +27,7 @@ public sealed class SceneStore
         }
 
         Save(defaults);
-        return defaults;
+        return defaults.ToList();
     }
 
     public void Save(IEnumerable<SceneDefinition> scenes)
