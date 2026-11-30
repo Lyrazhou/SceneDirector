@@ -8,6 +8,7 @@ public partial class MainWindow : Window
 {
     private readonly GlobalHotkeyService _hotkeys;
     private readonly SceneStore _sceneStore = new();
+    private readonly ExternalWindowService _externalWindows = new();
     private readonly List<SceneDefinition> _scenes =
     [
         new("ppt-a", "PPT-A", "Ctrl + Shift + F1", SceneSourceKind.ExternalWindow, "PowerPoint 窗口", "切换到已打开的 PPT-A"),
@@ -50,6 +51,13 @@ public partial class MainWindow : Window
         SceneTitle.Text = scene.Name;
         SceneMeta.Text = $"{scene.SourceKind} · {scene.Source} · {scene.Description}";
         StatusText.Text = $"已调度：{scene.Name} · {scene.Shortcut}";
+        if (scene.SourceKind == SceneSourceKind.ExternalWindow)
+        {
+            var activated = _externalWindows.TryActivate(scene.Source);
+            StatusText.Text = activated
+                ? $"已激活外部窗口：{scene.Source} · {scene.Shortcut}"
+                : $"未找到外部窗口：{scene.Source} · 可在设置中修改匹配标题";
+        }
         OverlayText.Text = scene.Name;
         TitleOverlay.Visibility = Visibility.Visible;
         await Task.Delay(TimeSpan.FromSeconds(5));
