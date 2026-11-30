@@ -52,6 +52,27 @@ public partial class MainWindow : Window
         StatusText.Text = "场景配置已保存到本机用户配置目录。";
     }
 
+    private void Settings_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (SceneList.SelectedItem is not SceneDefinition scene)
+        {
+            MessageBox.Show(this, "请先选择一个场景。", "场景设置", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var editor = new SceneEditorWindow(scene) { Owner = this };
+        if (editor.ShowDialog() != true || editor.Result is not SceneDefinition updated) return;
+        var index = _scenes.IndexOf(scene);
+        if (index < 0) return;
+        _scenes[index] = updated;
+        SceneList.ItemsSource = null;
+        SceneList.ItemsSource = _scenes;
+        RegisterHotkeys();
+        SceneList.SelectedIndex = index;
+        _sceneStore.Save(_scenes);
+        StatusText.Text = $"场景已更新：{updated.Name}";
+    }
+
     private void ExportProfile_OnClick(object sender, RoutedEventArgs e)
     {
         var dialog = new SaveFileDialog

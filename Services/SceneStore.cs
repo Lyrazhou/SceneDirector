@@ -1,4 +1,5 @@
 using System.IO;
+using System.Reflection;
 using System.Text.Json;
 using SceneDirector.Models;
 
@@ -41,7 +42,7 @@ public sealed class SceneStore
     {
         var profile = new SceneProfile(
             name,
-            "v261130D",
+            Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown",
             DateTime.Now,
             "主屏模式",
             "未设置",
