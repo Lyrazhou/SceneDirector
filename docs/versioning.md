@@ -24,8 +24,8 @@ v + YYMMDD + 当日版本序号
 由于 Windows 程序集版本字段要求数字格式，工程同时保存数字化版本，例如：
 
 ```text
-AssemblyVersion: 261130.1.0
-FileVersion:     261130.1.0
+AssemblyVersion: 1.0.26130.1
+FileVersion:     1.0.26130.1
 Informational:   v261130B
 ```
 
