@@ -91,6 +91,15 @@ public partial class MainWindow : Window
     private void StartPresentation_OnClick(object sender, RoutedEventArgs e)
     {
         _isPresentationMode = true;
+        HeaderDock.Visibility = Visibility.Collapsed;
+        SceneSidebar.Visibility = Visibility.Collapsed;
+        FooterStatus.Visibility = Visibility.Collapsed;
+        MainContentGrid.ColumnDefinitions[0].Width = new GridLength(0);
+        MainContentGrid.ColumnDefinitions[1].Width = new GridLength(0);
+        Grid.SetColumn(PreviewPanel, 0);
+        Grid.SetColumnSpan(PreviewPanel, 3);
+        PreviewPanel.Padding = new Thickness(0);
+        RootLayout.Margin = new Thickness(0);
         PresentationOverlay.Visibility = Visibility.Visible;
         WindowStyle = WindowStyle.None;
         WindowState = WindowState.Maximized;
@@ -105,6 +114,15 @@ public partial class MainWindow : Window
         {
             _isPresentationMode = false;
             PresentationOverlay.Visibility = Visibility.Collapsed;
+            HeaderDock.Visibility = Visibility.Visible;
+            SceneSidebar.Visibility = Visibility.Visible;
+            FooterStatus.Visibility = Visibility.Visible;
+            MainContentGrid.ColumnDefinitions[0].Width = new GridLength(310);
+            MainContentGrid.ColumnDefinitions[1].Width = new GridLength(20);
+            Grid.SetColumn(PreviewPanel, 2);
+            Grid.SetColumnSpan(PreviewPanel, 1);
+            PreviewPanel.Padding = new Thickness(24);
+            RootLayout.Margin = new Thickness(24);
             Topmost = false;
             WindowStyle = WindowStyle.SingleBorderWindow;
             WindowState = WindowState.Normal;
@@ -124,16 +142,86 @@ public partial class MainWindow : Window
         SceneMeta.Text = $"{scene.SourceKind} · {scene.Source} · {scene.Description}";
         PresentationSceneTitle.Text = scene.Name;
         StatusText.Text = $"已调度：{scene.Name} · {scene.Shortcut}";
-        if (scene.SourceKind == SceneSourceKind.ExternalWindow)
+        StopCurrentMedia();
+        switch (scene.SourceKind)
         {
-            var activated = _externalWindows.TryActivate(scene.Source);
-            StatusText.Text = activated
-                ? $"已激活外部窗口：{scene.Source} · {scene.Shortcut}"
-                : $"未找到外部窗口：{scene.Source} · 可在设置中修改匹配标题";
+            case SceneSourceKind.ExternalWindow:
+                var activated = _externalWindows.TryActivate(scene.Source);
+                StatusText.Text = activated
+                    ? $"已激活外部窗口：{scene.Source} · {scene.Shortcut}"
+                    : $"未找到外部窗口：{scene.Source} · 可在设置中修改匹配标题";
+                break;
+            case SceneSourceKind.LocalMedia:
+                PlayLocalMedia(scene.Source);
+                break;
+            case SceneSourceKind.Url:
+                await NavigateToUrl(scene.Source);
+                break;
         }
         OverlayText.Text = scene.Name;
         TitleOverlay.Visibility = Visibility.Visible;
         await Task.Delay(TimeSpan.FromSeconds(5));
         if (OverlayText.Text == scene.Name) TitleOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void StopCurrentMedia()
+    {
+        VideoSurface.Stop();
+        AudioPlayer.Stop();
+        VideoSurface.Source = null;
+        AudioPlayer.Source = null;
+        VideoSurface.Visibility = Visibility.Collapsed;
+        WebSurface.Visibility = Visibility.Collapsed;
+        SafeBackgroundText.Visibility = Visibility.Visible;
+    }
+
+    private void PlayLocalMedia(string source)
+    {
+        var path = Path.GetFullPath(source);
+        if (!File.Exists(path))
+        {
+            StatusText.Text = $"找不到媒体文件：{path}";
+            return;
+        }
+
+        var mediaUri = new Uri(path, UriKind.Absolute);
+        var extension = Path.GetExtension(path).ToLowerInvariant();
+        var audioExtensions = new[] { ".mp3", ".wav", ".aac", ".m4a", ".wma", ".flac" };
+        if (audioExtensions.Contains(extension))
+        {
+            AudioPlayer.Source = mediaUri;
+            AudioPlayer.Volume = 1.0;
+            AudioPlayer.Play();
+            StatusText.Text = $"后台播放音频：{path}";
+            return;
+        }
+
+        VideoSurface.Source = mediaUri;
+        VideoSurface.Visibility = Visibility.Visible;
+        SafeBackgroundText.Visibility = Visibility.Collapsed;
+        VideoSurface.Play();
+        StatusText.Text = $"播放视频：{path}";
+    }
+
+    private async Task NavigateToUrl(string source)
+    {
+        if (!Uri.TryCreate(source, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+        {
+            StatusText.Text = $"URL 无效：{source}";
+            return;
+        }
+
+        try
+        {
+            await WebSurface.EnsureCoreWebView2Async();
+            WebSurface.Visibility = Visibility.Visible;
+            SafeBackgroundText.Visibility = Visibility.Collapsed;
+            WebSurface.CoreWebView2.Navigate(uri.ToString());
+            StatusText.Text = $"加载网页：{uri}";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"网页加载失败：{ex.Message}；请确认已安装 WebView2 Runtime";
+        }
     }
 }

@@ -4,11 +4,13 @@
 
 - UI：WPF / .NET 8
 - 配置存储：SQLite（后续加入）
-- 网页：WebView2（后续加入）
+- 网页：WebView2
 - 音视频：Windows Media Foundation 或稳定的本地媒体组件（后续评估）
 - 截屏录屏：Windows Graphics Capture（后续加入）
 - 窗口管理：Win32 user32 API
 - 构建：GitHub Actions `windows-latest`
+
+阶段二已加入本地音视频与 URL 展示基础：视频使用 WPF `MediaElement`，音频使用独立隐藏的 `MediaElement` 通道，网页使用 `Microsoft.Web.WebView2.Wpf`。外部媒体仍由场景源路径或 URL 引用，后续设置界面负责提供文件选择和 URL 编辑。
 
 ## 分层
 

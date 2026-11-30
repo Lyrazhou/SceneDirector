@@ -1,9 +1,10 @@
 <Window x:Class="SceneDirector.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
         Title="场景导播台 · SceneDirector" Height="720" Width="1180"
         MinHeight="600" MinWidth="980" Background="#0B1118" Foreground="#EDF4FA">
-    <Grid Margin="24">
+    <Grid x:Name="RootLayout" Margin="24">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <DockPanel x:Name="HeaderDock" Margin="0,0,0,20">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
@@ -18,7 +19,7 @@
                 <TextBlock Text="SceneDirector · 一个按键，调度一个完整展示场景" Foreground="{StaticResource MutedBrush}" Margin="0,4,0,0"/>
             </StackPanel>
         </DockPanel>
-        <Grid Grid.Row="1">
+        <Grid x:Name="MainContentGrid" Grid.Row="1">
             <Grid.ColumnDefinitions><ColumnDefinition Width="310"/><ColumnDefinition Width="20"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
             <Border x:Name="SceneSidebar" Grid.Column="0" Background="{StaticResource PanelBrush}" CornerRadius="12" Padding="16">
                 <DockPanel>
@@ -37,7 +38,7 @@
                     </ListBox>
                 </DockPanel>
             </Border>
-            <Border Grid.Column="2" Background="#111A24" CornerRadius="12" Padding="24">
+            <Border x:Name="PreviewPanel" Grid.Column="2" Background="#111A24" CornerRadius="12" Padding="24">
                 <Grid>
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <StackPanel>
@@ -46,7 +47,10 @@
                     </StackPanel>
                     <Border Grid.Row="1" Margin="0,22" Background="#080C11" CornerRadius="8" BorderBrush="#263646" BorderThickness="1">
                         <Grid>
-                            <TextBlock Text="常驻底图 / 安全底图" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526477" FontSize="20"/>
+                            <TextBlock x:Name="SafeBackgroundText" Text="常驻底图 / 安全底图" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526477" FontSize="20"/>
+                            <MediaElement x:Name="VideoSurface" LoadedBehavior="Manual" UnloadedBehavior="Stop" Stretch="Uniform" Visibility="Collapsed"/>
+                            <wv2:WebView2 x:Name="WebSurface" Visibility="Collapsed"/>
+                            <MediaElement x:Name="AudioPlayer" Width="1" Height="1" Opacity="0" LoadedBehavior="Manual" UnloadedBehavior="Stop"/>
                             <Border x:Name="TitleOverlay" Background="#CC0B1118" CornerRadius="6" Padding="16,10" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="18" Visibility="Collapsed">
                                 <TextBlock x:Name="OverlayText" FontSize="16"/>
                             </Border>
@@ -59,7 +63,7 @@
         <StatusBar x:Name="FooterStatus" Grid.Row="2" Margin="0,18,0,0" Background="Transparent" Foreground="{StaticResource MutedBrush}">
             <StatusBarItem Content="单机模式"/><Separator/><StatusBarItem Content="底图保护：已启用"/><Separator/><StatusBarItem Content="第一版原型"/>
         </StatusBar>
-        <Grid x:Name="PresentationOverlay" Grid.RowSpan="3" Background="#05080C" Visibility="Collapsed" Focusable="True" KeyDown="Window_OnKeyDown">
+        <Grid x:Name="PresentationOverlay" Grid.RowSpan="3" Background="Transparent" Visibility="Collapsed" Focusable="True" KeyDown="Window_OnKeyDown">
             <TextBlock x:Name="PresentationSceneTitle" Text="尚未选择场景" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#EDF4FA" FontSize="44" FontWeight="SemiBold"/>
             <TextBlock x:Name="PresentationHint" Text="按 Esc 返回场景导播台" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,36" Foreground="#718397" FontSize="16"/>
         </Grid>
