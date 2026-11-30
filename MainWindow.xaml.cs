@@ -9,6 +9,7 @@ public partial class MainWindow : Window
     private readonly GlobalHotkeyService _hotkeys;
     private readonly SceneStore _sceneStore = new();
     private readonly ExternalWindowService _externalWindows = new();
+    private bool _isPresentationMode;
     private readonly List<SceneDefinition> _scenes =
     [
         new("ppt-a", "PPT-A", "Ctrl + Shift + F1", SceneSourceKind.ExternalWindow, "PowerPoint 窗口", "切换到已打开的 PPT-A"),
@@ -25,7 +26,6 @@ public partial class MainWindow : Window
         _scenes.Clear();
         _scenes.AddRange(savedScenes);
         SceneList.ItemsSource = _scenes;
-        SceneList.DisplayMemberPath = nameof(SceneDefinition.Name);
         _hotkeys = new GlobalHotkeyService(this);
         for (var i = 1; i <= _scenes.Count; i++)
         {
@@ -42,6 +42,31 @@ public partial class MainWindow : Window
         StatusText.Text = "场景配置已保存到本机用户配置目录。";
     }
 
+    private void StartPresentation_OnClick(object sender, RoutedEventArgs e)
+    {
+        _isPresentationMode = true;
+        PresentationOverlay.Visibility = Visibility.Visible;
+        WindowStyle = WindowStyle.None;
+        WindowState = WindowState.Maximized;
+        Topmost = true;
+        PresentationOverlay.Focus();
+        StatusText.Text = "全屏演示中 · 按 Esc 返回导播台";
+    }
+
+    private void Window_OnKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == System.Windows.Input.Key.Escape && _isPresentationMode)
+        {
+            _isPresentationMode = false;
+            PresentationOverlay.Visibility = Visibility.Collapsed;
+            Topmost = false;
+            WindowStyle = WindowStyle.SingleBorderWindow;
+            WindowState = WindowState.Normal;
+            Activate();
+            e.Handled = true;
+        }
+    }
+
     private void SceneList_OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         if (SceneList.SelectedItem is SceneDefinition scene) ActivateScene(scene);
@@ -51,6 +76,7 @@ public partial class MainWindow : Window
     {
         SceneTitle.Text = scene.Name;
         SceneMeta.Text = $"{scene.SourceKind} · {scene.Source} · {scene.Description}";
+        PresentationSceneTitle.Text = scene.Name;
         StatusText.Text = $"已调度：{scene.Name} · {scene.Shortcut}";
         if (scene.SourceKind == SceneSourceKind.ExternalWindow)
         {

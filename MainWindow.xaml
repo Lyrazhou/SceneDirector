@@ -5,11 +5,11 @@
         MinHeight="600" MinWidth="980" Background="#0B1118" Foreground="#EDF4FA">
     <Grid Margin="24">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-        <DockPanel Margin="0,0,0,20">
+        <DockPanel x:Name="HeaderDock" Margin="0,0,0,20">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                 <Button Content="保存配置" Click="SaveConfiguration_OnClick" Margin="8,0,0,0" Padding="18,8"/>
                 <Button Content="设置" Margin="8,0,0,0" Padding="18,8"/>
-                <Button Content="运行模式" Margin="8,0,0,0" Padding="18,8" Background="#4FD1C5" Foreground="#0B1118"/>
+                <Button Content="全屏开始" Click="StartPresentation_OnClick" Margin="8,0,0,0" Padding="18,8" Background="#4FD1C5" Foreground="#0B1118"/>
             </StackPanel>
             <StackPanel>
                 <TextBlock Text="场景导播台" FontSize="28" FontWeight="SemiBold"/>
@@ -18,10 +18,21 @@
         </DockPanel>
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions><ColumnDefinition Width="310"/><ColumnDefinition Width="20"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <Border Grid.Column="0" Background="{StaticResource PanelBrush}" CornerRadius="12" Padding="16">
+            <Border x:Name="SceneSidebar" Grid.Column="0" Background="{StaticResource PanelBrush}" CornerRadius="12" Padding="16">
                 <DockPanel>
                     <TextBlock DockPanel.Dock="Top" Text="场景键" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12"/>
-                    <ListBox x:Name="SceneList" SelectionChanged="SceneList_OnSelectionChanged" Background="Transparent" BorderThickness="0" Foreground="#EDF4FA"/>
+                    <ListBox x:Name="SceneList" SelectionChanged="SceneList_OnSelectionChanged" Background="Transparent" BorderThickness="0" Foreground="#EDF4FA" HorizontalContentAlignment="Stretch">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Border Padding="10,8" Margin="0,2" CornerRadius="6">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{Binding Shortcut}" FontSize="12" Foreground="{StaticResource MutedBrush}" Margin="0,3,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
                 </DockPanel>
             </Border>
             <Border Grid.Column="2" Background="#111A24" CornerRadius="12" Padding="24">
@@ -43,8 +54,12 @@
                 </Grid>
             </Border>
         </Grid>
-        <StatusBar Grid.Row="2" Margin="0,18,0,0" Background="Transparent" Foreground="{StaticResource MutedBrush}">
+        <StatusBar x:Name="FooterStatus" Grid.Row="2" Margin="0,18,0,0" Background="Transparent" Foreground="{StaticResource MutedBrush}">
             <StatusBarItem Content="单机模式"/><Separator/><StatusBarItem Content="底图保护：已启用"/><Separator/><StatusBarItem Content="第一版原型"/>
         </StatusBar>
+        <Grid x:Name="PresentationOverlay" Grid.RowSpan="3" Background="#05080C" Visibility="Collapsed" Focusable="True" KeyDown="Window_OnKeyDown">
+            <TextBlock x:Name="PresentationSceneTitle" Text="尚未选择场景" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#EDF4FA" FontSize="44" FontWeight="SemiBold"/>
+            <TextBlock x:Name="PresentationHint" Text="按 Esc 返回场景导播台" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,36" Foreground="#718397" FontSize="16"/>
+        </Grid>
     </Grid>
 </Window>
