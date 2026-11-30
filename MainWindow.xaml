@@ -7,14 +7,17 @@
     <Grid x:Name="RootLayout" Margin="24">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <DockPanel x:Name="HeaderDock" Margin="0,0,0,20">
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                <Button Content="保存配置" Click="SaveConfiguration_OnClick" Margin="8,0,0,0" Padding="18,8"/>
+            <WrapPanel DockPanel.Dock="Right" HorizontalAlignment="Right" MaxWidth="860">
+                <Button Content="保存配置" Click="SaveConfiguration_OnClick" Margin="4" Padding="16,8"/>
                 <Button Content="导出 Profile" Click="ExportProfile_OnClick" Margin="8,0,0,0" Padding="18,8"/>
                 <Button Content="加载 Profile" Click="ImportProfile_OnClick" Margin="8,0,0,0" Padding="18,8"/>
+                <Button Content="设置保底图" Click="SetSafeBackground_OnClick" Margin="4" Padding="16,8"/>
+                <Button Content="清除底图" Click="ClearSafeBackground_OnClick" Margin="4" Padding="16,8"/>
+                <Button Content="黑场" Click="Blackout_OnClick" Margin="4" Padding="16,8" Background="#20242A" Foreground="White"/>
                 <Button Content="新建快捷键" Click="CreateShortcut_OnClick" Margin="8,0,0,0" Padding="18,8"/>
                 <Button Content="编辑设置" Click="Settings_OnClick" Margin="8,0,0,0" Padding="18,8"/>
                 <Button Content="全屏开始" Click="StartPresentation_OnClick" Margin="8,0,0,0" Padding="18,8" Background="#4FD1C5" Foreground="#0B1118"/>
-            </StackPanel>
+            </WrapPanel>
             <StackPanel>
                 <TextBlock Text="场景导播台" FontSize="28" FontWeight="SemiBold"/>
                 <TextBlock Text="SceneDirector · 一个按键，调度一个完整展示场景" Foreground="{StaticResource MutedBrush}" Margin="0,4,0,0"/>
@@ -45,17 +48,20 @@
                 </DockPanel>
             </Border>
             <Border x:Name="PreviewPanel" Grid.Column="2" Background="#111A24" CornerRadius="12" Padding="24">
-                <Grid>
+                <Grid x:Name="PreviewContentGrid">
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                    <StackPanel>
+                    <StackPanel x:Name="PreviewHeader">
                         <TextBlock x:Name="SceneTitle" Text="尚未选择场景" FontSize="24" FontWeight="SemiBold"/>
                         <TextBlock x:Name="SceneMeta" Foreground="{StaticResource MutedBrush}" Margin="0,6,0,0"/>
                     </StackPanel>
-                    <Border Grid.Row="1" Margin="0,22" Background="#080C11" CornerRadius="8" BorderBrush="#263646" BorderThickness="1">
+                    <Border x:Name="MediaFrame" Grid.Row="1" Margin="0,22" Background="#080C11" CornerRadius="8" BorderBrush="#263646" BorderThickness="1">
                         <Grid>
+                            <Image x:Name="SafeBackgroundImage" Stretch="UniformToFill" Visibility="Collapsed"/>
                             <TextBlock x:Name="SafeBackgroundText" Text="常驻底图 / 安全底图" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526477" FontSize="20"/>
+                            <Image x:Name="ImageSurface" Stretch="Uniform" Visibility="Collapsed"/>
                             <MediaElement x:Name="VideoSurface" LoadedBehavior="Manual" UnloadedBehavior="Stop" Stretch="Uniform" Visibility="Collapsed"/>
                             <wv2:WebView2 x:Name="WebSurface" Visibility="Collapsed"/>
+                            <TextBlock x:Name="TextSurface" Visibility="Collapsed" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="48" FontSize="36" TextAlignment="Center"/>
                             <MediaElement x:Name="AudioPlayer" Width="1" Height="1" Opacity="0" LoadedBehavior="Manual" UnloadedBehavior="Stop"/>
                             <Border x:Name="TitleOverlay" Background="#CC0B1118" CornerRadius="6" Padding="16,10" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="18" Visibility="Collapsed">
                                 <TextBlock x:Name="OverlayText" FontSize="16"/>
@@ -67,11 +73,12 @@
             </Border>
         </Grid>
         <StatusBar x:Name="FooterStatus" Grid.Row="2" Margin="0,18,0,0" Background="Transparent" Foreground="{StaticResource MutedBrush}">
-            <StatusBarItem Content="单机模式"/><Separator/><StatusBarItem Content="底图保护：已启用"/><Separator/><StatusBarItem Content="第一版原型"/>
+            <StatusBarItem Content="单机模式"/><Separator/><StatusBarItem Content="底图保护：已启用"/><Separator/><StatusBarItem Content="阶段二预览版"/>
         </StatusBar>
         <Grid x:Name="PresentationOverlay" Grid.RowSpan="3" Background="Transparent" Visibility="Collapsed" Focusable="True" KeyDown="Window_OnKeyDown">
-            <TextBlock x:Name="PresentationSceneTitle" Text="尚未选择场景" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#EDF4FA" FontSize="44" FontWeight="SemiBold"/>
-            <TextBlock x:Name="PresentationHint" Text="按 Esc 返回场景导播台" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,36" Foreground="#718397" FontSize="16"/>
+            <TextBlock x:Name="PresentationSceneTitle" Text="尚未选择场景" Visibility="Collapsed"/>
+            <TextBlock x:Name="PresentationHint" Text="按 Esc 返回场景导播台" Visibility="Collapsed"/>
         </Grid>
+        <Grid x:Name="BlackoutOverlay" Grid.RowSpan="3" Background="Black" Visibility="Collapsed" IsHitTestVisible="False"/>
     </Grid>
 </Window>

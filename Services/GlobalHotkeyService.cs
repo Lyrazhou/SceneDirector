@@ -12,6 +12,7 @@ public sealed class GlobalHotkeyService : IDisposable
     private const uint ModShift = 0x0004;
     private const uint ModWin = 0x0008;
     private const uint VkF1 = 0x70;
+    private const uint VkEscape = 0x1B;
 
     private readonly HwndSource _source;
     private readonly Dictionary<int, Action> _handlers = [];
@@ -44,7 +45,13 @@ public sealed class GlobalHotkeyService : IDisposable
         return failures;
     }
 
-    public static bool IsValidShortcut(string shortcut) => TryParse(shortcut, out _, out _);
+    public static bool IsValidShortcut(string shortcut)
+    {
+        if (!TryParse(shortcut, out _, out _)) return false;
+        var key = shortcut.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)[^1];
+        return !key.Equals("esc", StringComparison.OrdinalIgnoreCase) &&
+               !key.Equals("escape", StringComparison.OrdinalIgnoreCase);
+    }
 
     private void ClearBindings()
     {
@@ -61,9 +68,14 @@ public sealed class GlobalHotkeyService : IDisposable
         var parts = shortcut.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 2) return false;
         var key = parts[^1];
-        if (!key.StartsWith('F') || !int.TryParse(key[1..], out var functionKey) || functionKey is < 1 or > 12)
-            return false;
-        virtualKey = VkF1 + (uint)(functionKey - 1);
+        if (key.Equals("esc", StringComparison.OrdinalIgnoreCase) || key.Equals("escape", StringComparison.OrdinalIgnoreCase))
+            virtualKey = VkEscape;
+        else
+        {
+            if (!key.StartsWith('F') || !int.TryParse(key[1..], out var functionKey) || functionKey is < 1 or > 12)
+                return false;
+            virtualKey = VkF1 + (uint)(functionKey - 1);
+        }
 
         foreach (var part in parts[..^1])
         {

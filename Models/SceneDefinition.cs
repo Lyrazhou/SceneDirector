@@ -6,7 +6,9 @@ public enum SceneSourceKind
     LocalMedia,
     Url,
     ExternalWindow,
-    Application
+    Application,
+    Image,
+    Text
 }
 
 public sealed record SceneDefinition(
@@ -15,4 +17,8 @@ public sealed record SceneDefinition(
     string Shortcut,
     SceneSourceKind SourceKind,
     string Source,
-    string Description);
+    string Description)
+{
+    public double Volume { get; init; } = 1.0;
+    public bool ContinueAudioOnSceneSwitch { get; init; }
+}

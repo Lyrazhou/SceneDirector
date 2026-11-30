@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using Microsoft.Win32;
 using SceneDirector.Models;
@@ -18,7 +19,7 @@ public partial class SceneEditorWindow : Window
         SourceKindList.ItemsSource = Enum.GetValues<SceneSourceKind>();
         if (scene is not null) LoadScene(scene);
         else StartNewShortcut();
-        UpdateBrowseState();
+        UpdateSourceOptions();
     }
 
     private void LoadScene(SceneDefinition scene)
@@ -29,6 +30,8 @@ public partial class SceneEditorWindow : Window
         SourceKindList.SelectedItem = scene.SourceKind;
         SourceBox.Text = scene.Source;
         DescriptionBox.Text = scene.Description;
+        VolumeSlider.Value = Math.Clamp(scene.Volume, 0, 1);
+        ContinueAudioCheck.IsChecked = scene.ContinueAudioOnSceneSwitch;
         DeleteButton.IsEnabled = true;
         SaveButton.Content = "保存修改";
     }
@@ -43,19 +46,33 @@ public partial class SceneEditorWindow : Window
         SourceBox.Clear();
         DescriptionBox.Clear();
         SourceKindList.SelectedItem = SceneSourceKind.Placeholder;
+        VolumeSlider.Value = 1.0;
+        ContinueAudioCheck.IsChecked = false;
         DeleteButton.IsEnabled = false;
         SaveButton.Content = "创建快捷键";
+        UpdateSourceOptions();
         ShortcutBox.Focus();
     }
 
-    private void SourceKindList_OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    private void SourceKindList_OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) => UpdateSourceOptions();
+    private void SourceBox_OnTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) => UpdateSourceOptions();
+
+    private void UpdateSourceOptions()
     {
-        UpdateBrowseState();
+        if (BrowseButton is null || SourceKindList is null) return;
+        var isLocalMedia = SourceKindList.SelectedItem is SceneSourceKind.LocalMedia;
+        var isImage = SourceKindList.SelectedItem is SceneSourceKind.Image;
+        BrowseButton.IsEnabled = isLocalMedia || isImage;
+        VolumeSlider.IsEnabled = isLocalMedia;
+        var extension = Path.GetExtension(SourceBox.Text).ToLowerInvariant();
+        var isAudio = isLocalMedia && new[] { ".mp3", ".wav", ".aac", ".m4a", ".wma", ".flac" }.Contains(extension);
+        ContinueAudioCheck.IsEnabled = isAudio;
+        if (!isAudio) ContinueAudioCheck.IsChecked = false;
     }
 
-    private void UpdateBrowseState()
+    private void VolumeSlider_OnValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (BrowseButton is not null) BrowseButton.IsEnabled = SourceKindList.SelectedItem is SceneSourceKind.LocalMedia;
+        if (VolumeValueText is not null) VolumeValueText.Text = $"{(int)Math.Round(e.NewValue * 100)}%";
     }
 
     private void BrowseButton_OnClick(object sender, RoutedEventArgs e)
@@ -63,7 +80,7 @@ public partial class SceneEditorWindow : Window
         var dialog = new OpenFileDialog
         {
             Title = "选择场景媒体文件",
-            Filter = "媒体文件|*.mp4;*.mkv;*.avi;*.mov;*.wmv;*.mp3;*.wav;*.aac;*.m4a;*.wma;*.flac|所有文件|*.*"
+            Filter = "支持的文件|*.mp4;*.mkv;*.avi;*.mov;*.wmv;*.mp3;*.wav;*.aac;*.m4a;*.wma;*.flac;*.jpg;*.jpeg;*.png;*.bmp;*.gif|所有文件|*.*"
         };
         if (dialog.ShowDialog(this) == true) SourceBox.Text = dialog.FileName;
     }
@@ -77,7 +94,7 @@ public partial class SceneEditorWindow : Window
         }
         if (!GlobalHotkeyService.IsValidShortcut(ShortcutBox.Text.Trim()))
         {
-            MessageBox.Show(this, "当前仅支持 Ctrl、Alt、Shift 或 Windows 键与 F1-F12 组合，例如 Ctrl + Shift + F6。", "快捷键格式无效", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, "当前仅支持 Ctrl、Alt、Shift 或 Windows 键与 F1-F12 组合，例如 Ctrl + Shift + F6。Ctrl + Esc 保留给黑场功能。", "快捷键格式无效", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         if (SourceKindList.SelectedItem is not SceneSourceKind sourceKind)
@@ -85,7 +102,7 @@ public partial class SceneEditorWindow : Window
             MessageBox.Show(this, "请选择场景来源类型。", "无法保存", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
-        if ((sourceKind is SceneSourceKind.LocalMedia or SceneSourceKind.Url or SceneSourceKind.ExternalWindow) && string.IsNullOrWhiteSpace(SourceBox.Text))
+        if ((sourceKind is SceneSourceKind.LocalMedia or SceneSourceKind.Url or SceneSourceKind.ExternalWindow or SceneSourceKind.Image) && string.IsNullOrWhiteSpace(SourceBox.Text))
         {
             MessageBox.Show(this, "该场景来源需要填写资源路径、URL 或窗口标题。", "无法保存", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
@@ -97,7 +114,11 @@ public partial class SceneEditorWindow : Window
             ShortcutBox.Text.Trim(),
             sourceKind,
             SourceBox.Text.Trim(),
-            DescriptionBox.Text.Trim());
+            DescriptionBox.Text.Trim())
+        {
+            Volume = VolumeSlider.Value,
+            ContinueAudioOnSceneSwitch = ContinueAudioCheck.IsEnabled && ContinueAudioCheck.IsChecked == true
+        };
         DialogResult = true;
     }
 
