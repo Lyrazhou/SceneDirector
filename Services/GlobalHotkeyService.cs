@@ -7,12 +7,16 @@ namespace SceneDirector.Services;
 public sealed class GlobalHotkeyService : IDisposable
 {
     private const int WmHotkey = 0x0312;
+    private const uint ModAlt = 0x0001;
     private const uint ModControl = 0x0002;
     private const uint ModShift = 0x0004;
+    private const uint ModWin = 0x0008;
     private const uint VkF1 = 0x70;
+
     private readonly HwndSource _source;
     private readonly Dictionary<int, Action> _handlers = [];
     private int _nextId = 1000;
+    private bool _disposed;
 
     public GlobalHotkeyService(Window window)
     {
@@ -21,14 +25,63 @@ public sealed class GlobalHotkeyService : IDisposable
         _source.AddHook(WndProc);
     }
 
-    public bool RegisterFunctionKey(int functionKey, Action handler)
+    public IReadOnlyList<string> ReplaceBindings(IEnumerable<(string Shortcut, Action Handler)> bindings)
     {
-        if (functionKey is < 1 or > 12) throw new ArgumentOutOfRangeException(nameof(functionKey));
-        var id = _nextId++;
-        var virtualKey = VkF1 + (uint)(functionKey - 1);
-        if (!RegisterHotKey(_source.Handle, id, ModControl | ModShift, virtualKey)) return false;
-        _handlers[id] = handler;
-        return true;
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ClearBindings();
+        var failures = new List<string>();
+        foreach (var binding in bindings)
+        {
+            if (!TryParse(binding.Shortcut, out var modifiers, out var virtualKey) ||
+                !RegisterHotKey(_source.Handle, _nextId, modifiers, virtualKey))
+            {
+                failures.Add(binding.Shortcut);
+                continue;
+            }
+
+            _handlers[_nextId++] = binding.Handler;
+        }
+        return failures;
+    }
+
+    public static bool IsValidShortcut(string shortcut) => TryParse(shortcut, out _, out _);
+
+    private void ClearBindings()
+    {
+        foreach (var id in _handlers.Keys.ToArray()) UnregisterHotKey(_source.Handle, id);
+        _handlers.Clear();
+    }
+
+    private static bool TryParse(string shortcut, out uint modifiers, out uint virtualKey)
+    {
+        modifiers = 0;
+        virtualKey = 0;
+        if (string.IsNullOrWhiteSpace(shortcut)) return false;
+
+        var parts = shortcut.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 2) return false;
+        var key = parts[^1];
+        if (!key.StartsWith('F') || !int.TryParse(key[1..], out var functionKey) || functionKey is < 1 or > 12)
+            return false;
+        virtualKey = VkF1 + (uint)(functionKey - 1);
+
+        foreach (var part in parts[..^1])
+        {
+            modifiers |= part.ToLowerInvariant() switch
+            {
+                "ctrl" or "control" => ModControl,
+                "alt" => ModAlt,
+                "shift" => ModShift,
+                "win" or "windows" => ModWin,
+                _ => 0
+            };
+            if (part.Equals("ctrl", StringComparison.OrdinalIgnoreCase) || part.Equals("control", StringComparison.OrdinalIgnoreCase) ||
+                part.Equals("alt", StringComparison.OrdinalIgnoreCase) || part.Equals("shift", StringComparison.OrdinalIgnoreCase) ||
+                part.Equals("win", StringComparison.OrdinalIgnoreCase) || part.Equals("windows", StringComparison.OrdinalIgnoreCase))
+                continue;
+            return false;
+        }
+        return modifiers != 0;
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -43,10 +96,11 @@ public sealed class GlobalHotkeyService : IDisposable
 
     public void Dispose()
     {
-        foreach (var id in _handlers.Keys) UnregisterHotKey(_source.Handle, id);
-        _handlers.Clear();
+        if (_disposed) return;
+        ClearBindings();
         _source.RemoveHook(WndProc);
-        _source.Dispose();
+        // HwndSource belongs to the WPF Window; never dispose it here.
+        _disposed = true;
     }
 
     [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);

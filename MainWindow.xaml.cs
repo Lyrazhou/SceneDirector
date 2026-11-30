@@ -1,7 +1,8 @@
-using System.Windows;
 using System.IO;
 using System.Text.Json;
+using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Microsoft.Win32;
 using SceneDirector.Models;
 using SceneDirector.Services;
@@ -10,7 +11,7 @@ namespace SceneDirector;
 
 public partial class MainWindow : Window
 {
-    private GlobalHotkeyService? _hotkeys;
+    private readonly GlobalHotkeyService _hotkeys;
     private readonly SceneStore _sceneStore = new();
     private readonly ExternalWindowService _externalWindows = new();
     private bool _isPresentationMode;
@@ -30,47 +31,120 @@ public partial class MainWindow : Window
         _scenes.Clear();
         _scenes.AddRange(savedScenes);
         SceneList.ItemsSource = _scenes;
+        _hotkeys = new GlobalHotkeyService(this);
         RegisterHotkeys();
         if (_scenes.Count > 0) SceneList.SelectedIndex = 0;
-        Closed += (_, _) => _hotkeys?.Dispose();
+        Closed += (_, _) => _hotkeys.Dispose();
     }
 
     private void RegisterHotkeys()
     {
-        _hotkeys?.Dispose();
-        _hotkeys = new GlobalHotkeyService(this);
-        for (var i = 1; i <= _scenes.Count; i++)
+        var bindings = new List<(string Shortcut, Action Handler)>();
+        foreach (var scene in _scenes)
         {
-            var scene = _scenes[i - 1];
-            _hotkeys.RegisterFunctionKey(i, () => Dispatcher.Invoke(() => ActivateScene(scene)));
+            var current = scene;
+            bindings.Add((current.Shortcut, () => Dispatcher.BeginInvoke(new Action(() => ActivateScene(current)))));
         }
+
+        var failures = _hotkeys.ReplaceBindings(bindings);
+        if (failures.Count > 0)
+            StatusText.Text = $"快捷键无法注册（格式错误或被占用）：{string.Join("、", failures)}";
     }
 
-    private void SaveConfiguration_OnClick(object sender, RoutedEventArgs e)
+    private void SaveConfiguration_OnClick(object sender, RoutedEventArgs e) => SaveConfiguration();
+
+    private void SaveConfiguration()
     {
-        _sceneStore.Save(_scenes);
-        StatusText.Text = "场景配置已保存到本机用户配置目录。";
+        try
+        {
+            _sceneStore.Save(_scenes);
+            StatusText.Text = "场景配置已保存到本机用户配置目录。";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            MessageBox.Show(this, $"保存场景配置失败：{ex.Message}", "保存失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            StatusText.Text = "保存失败，请检查配置目录权限或磁盘空间。";
+        }
     }
 
     private void Settings_OnClick(object sender, RoutedEventArgs e)
     {
         if (SceneList.SelectedItem is not SceneDefinition scene)
         {
-            MessageBox.Show(this, "请先选择一个场景。", "场景设置", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, "请先从左侧选择一个快捷键。", "快捷键设置", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        EditScene(scene);
+    }
+
+    private void CreateShortcut_OnClick(object sender, RoutedEventArgs e) => EditScene(null);
+
+    private void EditSelectedScene_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (SceneList.SelectedItem is SceneDefinition scene) EditScene(scene);
+    }
+
+    private void SceneList_OnPreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is not DependencyObject source) return;
+        if (ItemsControl.ContainerFromElement(SceneList, source) is ListBoxItem item)
+            SceneList.SelectedItem = item.DataContext;
+    }
+
+    private void EditScene(SceneDefinition? scene)
+    {
+        var editor = new SceneEditorWindow(scene) { Owner = this };
+        if (editor.ShowDialog() != true) return;
+
+        if (editor.DeleteRequested && editor.OriginalSceneId is { } deleteId)
+        {
+            var deleteIndex = _scenes.FindIndex(item => item.Id == deleteId);
+            if (deleteIndex < 0) return;
+            _scenes.RemoveAt(deleteIndex);
+            RefreshSceneList(Math.Min(deleteIndex, _scenes.Count - 1));
+            RegisterHotkeys();
+            SaveConfiguration();
+            StatusText.Text = "已删除快捷键及对应场景。";
             return;
         }
 
-        var editor = new SceneEditorWindow(scene) { Owner = this };
-        if (editor.ShowDialog() != true || editor.Result is not SceneDefinition updated) return;
-        var index = _scenes.IndexOf(scene);
-        if (index < 0) return;
-        _scenes[index] = updated;
+        if (editor.Result is not SceneDefinition updated) return;
+        var duplicate = _scenes.FirstOrDefault(item =>
+            item.Id != editor.OriginalSceneId &&
+            string.Equals(item.Shortcut, updated.Shortcut, StringComparison.OrdinalIgnoreCase));
+        if (duplicate is not null)
+        {
+            MessageBox.Show(this, $"快捷键“{updated.Shortcut}”已绑定到场景“{duplicate.Name}”，请使用其他快捷键。", "快捷键重复", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var existingIndex = editor.OriginalSceneId is null ? -1 : _scenes.FindIndex(item => item.Id == editor.OriginalSceneId);
+        if (existingIndex >= 0) _scenes[existingIndex] = updated;
+        else
+        {
+            _scenes.Add(updated);
+            existingIndex = _scenes.Count - 1;
+        }
+
+        RefreshSceneList(existingIndex);
+        RegisterHotkeys();
+        SaveConfiguration();
+        StatusText.Text = editor.OriginalSceneId is null
+            ? $"已创建快捷键：{updated.Shortcut} · {updated.Name}"
+            : $"快捷键场景已更新：{updated.Shortcut} · {updated.Name}";
+    }
+
+    private void RefreshSceneList(int selectedIndex)
+    {
         SceneList.ItemsSource = null;
         SceneList.ItemsSource = _scenes;
-        RegisterHotkeys();
-        SceneList.SelectedIndex = index;
-        _sceneStore.Save(_scenes);
-        StatusText.Text = $"场景已更新：{updated.Name}";
+        if (_scenes.Count == 0)
+        {
+            SceneTitle.Text = "尚未选择场景";
+            SceneMeta.Text = string.Empty;
+            return;
+        }
+        SceneList.SelectedIndex = Math.Clamp(selectedIndex, 0, _scenes.Count - 1);
     }
 
     private void ExportProfile_OnClick(object sender, RoutedEventArgs e)
@@ -82,8 +156,15 @@ public partial class MainWindow : Window
             FileName = "我的展示方案.sdp"
         };
         if (dialog.ShowDialog() != true) return;
-        _sceneStore.ExportProfile(dialog.FileName, Path.GetFileNameWithoutExtension(dialog.FileName), _scenes);
-        StatusText.Text = $"Profile 已导出：{dialog.FileName}";
+        try
+        {
+            _sceneStore.ExportProfile(dialog.FileName, Path.GetFileNameWithoutExtension(dialog.FileName), _scenes);
+            StatusText.Text = $"Profile 已导出：{dialog.FileName}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, $"Profile 导出失败：{ex.Message}", "导出失败", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private void ImportProfile_OnClick(object sender, RoutedEventArgs e)
@@ -96,12 +177,12 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog() != true) return;
         try
         {
+            var imported = _sceneStore.ImportProfile(dialog.FileName);
             _scenes.Clear();
-            _scenes.AddRange(_sceneStore.ImportProfile(dialog.FileName));
-            SceneList.ItemsSource = null;
-            SceneList.ItemsSource = _scenes;
+            _scenes.AddRange(imported);
+            RefreshSceneList(0);
             RegisterHotkeys();
-            if (_scenes.Count > 0) SceneList.SelectedIndex = 0;
+            SaveConfiguration();
             StatusText.Text = $"Profile 已加载：{dialog.FileName}";
         }
         catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException)
@@ -130,30 +211,28 @@ public partial class MainWindow : Window
         StatusText.Text = "全屏演示中 · 按 Esc 返回导播台";
     }
 
-    private void Window_OnKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    private void Window_OnKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == System.Windows.Input.Key.Escape && _isPresentationMode)
-        {
-            _isPresentationMode = false;
-            PresentationOverlay.Visibility = Visibility.Collapsed;
-            HeaderDock.Visibility = Visibility.Visible;
-            SceneSidebar.Visibility = Visibility.Visible;
-            FooterStatus.Visibility = Visibility.Visible;
-            MainContentGrid.ColumnDefinitions[0].Width = new GridLength(310);
-            MainContentGrid.ColumnDefinitions[1].Width = new GridLength(20);
-            Grid.SetColumn(PreviewPanel, 2);
-            Grid.SetColumnSpan(PreviewPanel, 1);
-            PreviewPanel.Padding = new Thickness(24);
-            RootLayout.Margin = new Thickness(24);
-            Topmost = false;
-            WindowStyle = WindowStyle.SingleBorderWindow;
-            WindowState = WindowState.Normal;
-            Activate();
-            e.Handled = true;
-        }
+        if (e.Key != Key.Escape || !_isPresentationMode) return;
+        _isPresentationMode = false;
+        PresentationOverlay.Visibility = Visibility.Collapsed;
+        HeaderDock.Visibility = Visibility.Visible;
+        SceneSidebar.Visibility = Visibility.Visible;
+        FooterStatus.Visibility = Visibility.Visible;
+        MainContentGrid.ColumnDefinitions[0].Width = new GridLength(310);
+        MainContentGrid.ColumnDefinitions[1].Width = new GridLength(20);
+        Grid.SetColumn(PreviewPanel, 2);
+        Grid.SetColumnSpan(PreviewPanel, 1);
+        PreviewPanel.Padding = new Thickness(24);
+        RootLayout.Margin = new Thickness(24);
+        Topmost = false;
+        WindowStyle = WindowStyle.SingleBorderWindow;
+        WindowState = WindowState.Normal;
+        Activate();
+        e.Handled = true;
     }
 
-    private void SceneList_OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    private void SceneList_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (SceneList.SelectedItem is SceneDefinition scene) ActivateScene(scene);
     }
@@ -199,30 +278,37 @@ public partial class MainWindow : Window
 
     private void PlayLocalMedia(string source)
     {
-        var path = Path.GetFullPath(source);
-        if (!File.Exists(path))
+        try
         {
-            StatusText.Text = $"找不到媒体文件：{path}";
-            return;
-        }
+            var path = Path.GetFullPath(source);
+            if (!File.Exists(path))
+            {
+                StatusText.Text = $"找不到媒体文件：{path}";
+                return;
+            }
 
-        var mediaUri = new Uri(path, UriKind.Absolute);
-        var extension = Path.GetExtension(path).ToLowerInvariant();
-        var audioExtensions = new[] { ".mp3", ".wav", ".aac", ".m4a", ".wma", ".flac" };
-        if (audioExtensions.Contains(extension))
+            var mediaUri = new Uri(path, UriKind.Absolute);
+            var extension = Path.GetExtension(path).ToLowerInvariant();
+            var audioExtensions = new[] { ".mp3", ".wav", ".aac", ".m4a", ".wma", ".flac" };
+            if (audioExtensions.Contains(extension))
+            {
+                AudioPlayer.Source = mediaUri;
+                AudioPlayer.Volume = 1.0;
+                AudioPlayer.Play();
+                StatusText.Text = $"后台播放音频：{path}";
+                return;
+            }
+
+            VideoSurface.Source = mediaUri;
+            VideoSurface.Visibility = Visibility.Visible;
+            SafeBackgroundText.Visibility = Visibility.Collapsed;
+            VideoSurface.Play();
+            StatusText.Text = $"播放视频：{path}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or UriFormatException or ArgumentException)
         {
-            AudioPlayer.Source = mediaUri;
-            AudioPlayer.Volume = 1.0;
-            AudioPlayer.Play();
-            StatusText.Text = $"后台播放音频：{path}";
-            return;
+            StatusText.Text = $"媒体文件打开失败：{ex.Message}";
         }
-
-        VideoSurface.Source = mediaUri;
-        VideoSurface.Visibility = Visibility.Visible;
-        SafeBackgroundText.Visibility = Visibility.Collapsed;
-        VideoSurface.Play();
-        StatusText.Text = $"播放视频：{path}";
     }
 
     private async Task NavigateToUrl(string source)

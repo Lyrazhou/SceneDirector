@@ -14,7 +14,7 @@
     <Version>1.0.26130.1</Version>
     <AssemblyVersion>1.0.26130.1</AssemblyVersion>
     <FileVersion>1.0.26130.1</FileVersion>
-    <InformationalVersion>v261130H</InformationalVersion>
+    <InformationalVersion>v261130I</InformationalVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>

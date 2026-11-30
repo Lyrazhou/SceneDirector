@@ -11,7 +11,8 @@
                 <Button Content="保存配置" Click="SaveConfiguration_OnClick" Margin="8,0,0,0" Padding="18,8"/>
                 <Button Content="导出 Profile" Click="ExportProfile_OnClick" Margin="8,0,0,0" Padding="18,8"/>
                 <Button Content="加载 Profile" Click="ImportProfile_OnClick" Margin="8,0,0,0" Padding="18,8"/>
-                <Button Content="设置" Click="Settings_OnClick" Margin="8,0,0,0" Padding="18,8"/>
+                <Button Content="新建快捷键" Click="CreateShortcut_OnClick" Margin="8,0,0,0" Padding="18,8"/>
+                <Button Content="编辑设置" Click="Settings_OnClick" Margin="8,0,0,0" Padding="18,8"/>
                 <Button Content="全屏开始" Click="StartPresentation_OnClick" Margin="8,0,0,0" Padding="18,8" Background="#4FD1C5" Foreground="#0B1118"/>
             </StackPanel>
             <StackPanel>
@@ -24,13 +25,18 @@
             <Border x:Name="SceneSidebar" Grid.Column="0" Background="{StaticResource PanelBrush}" CornerRadius="12" Padding="16">
                 <DockPanel>
                     <TextBlock DockPanel.Dock="Top" Text="场景键" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12"/>
-                    <ListBox x:Name="SceneList" SelectionChanged="SceneList_OnSelectionChanged" Background="Transparent" BorderThickness="0" Foreground="#EDF4FA" HorizontalContentAlignment="Stretch">
+                    <ListBox x:Name="SceneList" SelectionChanged="SceneList_OnSelectionChanged" PreviewMouseRightButtonDown="SceneList_OnPreviewMouseRightButtonDown" Background="Transparent" BorderThickness="0" Foreground="#EDF4FA" HorizontalContentAlignment="Stretch">
+                        <ListBox.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="编辑设置" Click="EditSelectedScene_OnClick"/>
+                            </ContextMenu>
+                        </ListBox.ContextMenu>
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <Border Padding="10,8" Margin="0,2" CornerRadius="6">
                                     <StackPanel>
-                                        <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold"/>
-                                        <TextBlock Text="{Binding Shortcut}" FontSize="12" Foreground="{StaticResource MutedBrush}" Margin="0,3,0,0"/>
+                                        <TextBlock Text="{Binding Shortcut}" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}"/>
+                                        <TextBlock Text="{Binding Name}" FontSize="14" Margin="0,3,0,0"/>
                                     </StackPanel>
                                 </Border>
                             </DataTemplate>
