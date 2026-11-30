@@ -13,6 +13,7 @@ public sealed class GlobalHotkeyService : IDisposable
     private const uint ModWin = 0x0008;
     private const uint VkF1 = 0x70;
     private const uint VkEscape = 0x1B;
+    private const uint VkOem3 = 0xC0;
 
     private readonly HwndSource _source;
     private readonly Dictionary<int, Action> _handlers = [];
@@ -53,6 +54,11 @@ public sealed class GlobalHotkeyService : IDisposable
                !key.Equals("escape", StringComparison.OrdinalIgnoreCase);
     }
 
+    public static bool AreEquivalent(string first, string second) =>
+        TryParse(first, out var firstModifiers, out var firstKey) &&
+        TryParse(second, out var secondModifiers, out var secondKey) &&
+        firstModifiers == secondModifiers && firstKey == secondKey;
+
     private void ClearBindings()
     {
         foreach (var id in _handlers.Keys.ToArray()) UnregisterHotKey(_source.Handle, id);
@@ -70,11 +76,20 @@ public sealed class GlobalHotkeyService : IDisposable
         var key = parts[^1];
         if (key.Equals("esc", StringComparison.OrdinalIgnoreCase) || key.Equals("escape", StringComparison.OrdinalIgnoreCase))
             virtualKey = VkEscape;
+        else if (key.Equals("`", StringComparison.OrdinalIgnoreCase) ||
+                 key.Equals("backtick", StringComparison.OrdinalIgnoreCase) ||
+                 key.Equals("oem_3", StringComparison.OrdinalIgnoreCase))
+            virtualKey = VkOem3;
         else
         {
-            if (!key.StartsWith('F') || !int.TryParse(key[1..], out var functionKey) || functionKey is < 1 or > 12)
-                return false;
-            virtualKey = VkF1 + (uint)(functionKey - 1);
+            if (key.Length == 1 && char.IsAsciiLetterOrDigit(key[0]))
+                virtualKey = char.ToUpperInvariant(key[0]);
+            else
+            {
+                if (!key.StartsWith('F') || !int.TryParse(key[1..], out var functionKey) || functionKey is < 1 or > 12)
+                    return false;
+                virtualKey = VkF1 + (uint)(functionKey - 1);
+            }
         }
 
         foreach (var part in parts[..^1])

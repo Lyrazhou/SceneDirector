@@ -17,7 +17,13 @@ public partial class MainWindow : Window
     private readonly ExternalWindowService _externalWindows = new();
     private AppSettings _appSettings = new();
     private SceneDefinition? _activeAudioScene;
+    private SceneDefinition? _activeVisualScene;
     private SceneDefinition? _currentScene;
+    private SceneDefinition? _sceneHiddenForTransition;
+    private readonly Dictionary<string, MediaElement> _videoPlayers = [];
+    private int _activationSequence;
+    private int _visualSequence;
+    private IReadOnlyList<string> _hotkeyRegistrationFailures = Array.Empty<string>();
     private bool _isPresentationMode;
     private bool _isBlackout;
     private Rect _windowedBounds;
@@ -39,6 +45,7 @@ public partial class MainWindow : Window
         _scenes.AddRange(savedScenes);
         _appSettings = _sceneStore.LoadSettings();
         LoadSafeBackground();
+        UpdateShortcutTooltips();
         SceneList.ItemsSource = _scenes;
         _hotkeys = new GlobalHotkeyService(this);
         if (_scenes.Count > 0) SceneList.SelectedIndex = 0;
@@ -49,19 +56,31 @@ public partial class MainWindow : Window
     private void RegisterHotkeys()
     {
         var bindings = new List<(string Shortcut, Action Handler)>();
-        bindings.Add(("Ctrl + Esc", () => Dispatcher.BeginInvoke(new Action(ToggleBlackout))));
+        bindings.Add((_appSettings.BlackoutShortcut, () => Dispatcher.BeginInvoke(new Action(ToggleBlackout))));
+        bindings.Add((_appSettings.ReturnToDirectorShortcut, () => Dispatcher.BeginInvoke(new Action(ReturnToDirector))));
         foreach (var scene in _scenes)
         {
             var current = scene;
             bindings.Add((current.Shortcut, () => Dispatcher.BeginInvoke(new Action(() => ActivateScene(current)))));
         }
 
-        var failures = _hotkeys.ReplaceBindings(bindings);
-        if (failures.Count > 0)
-            StatusText.Text = $"快捷键无法注册（格式错误或被占用）：{string.Join("、", failures)}";
+        _hotkeyRegistrationFailures = _hotkeys.ReplaceBindings(bindings);
+        UpdateHotkeyFallbackButtons();
+        if (_hotkeyRegistrationFailures.Count > 0)
+            StatusText.Text = $"快捷键无法注册（可能被系统或其他程序占用）：{string.Join("、", _hotkeyRegistrationFailures)}";
     }
 
     private void SaveConfiguration_OnClick(object sender, RoutedEventArgs e) => SaveConfiguration();
+
+    private void OpenAppSettings_OnClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new AppSettingsWindow(_appSettings, _scenes.Select(scene => scene.Shortcut).ToList()) { Owner = this };
+        if (dialog.ShowDialog() != true || dialog.Result is not AppSettings settings) return;
+        _appSettings = settings;
+        UpdateShortcutTooltips();
+        RegisterHotkeys();
+        SaveConfiguration();
+    }
 
     private void SaveConfiguration()
     {
@@ -69,7 +88,9 @@ public partial class MainWindow : Window
         {
             _sceneStore.Save(_scenes);
             _sceneStore.SaveSettings(_appSettings);
-            StatusText.Text = "场景配置已保存到本机用户配置目录。";
+            StatusText.Text = _hotkeyRegistrationFailures.Count > 0
+                ? $"配置已保存；快捷键无法注册（可能被系统或其他程序占用）：{string.Join("、", _hotkeyRegistrationFailures)}"
+                : "场景配置已保存到本机用户配置目录。";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -148,6 +169,27 @@ public partial class MainWindow : Window
         SafeBackgroundText.Visibility = hasImage ? Visibility.Collapsed : Visibility.Visible;
     }
 
+    private void UpdateShortcutTooltips()
+    {
+        BlackoutButton.ToolTip = $"黑场快捷键：{_appSettings.BlackoutShortcut}";
+        StartPresentationButton.ToolTip = $"开始全屏演示；按 {_appSettings.ReturnToDirectorShortcut} 返回导播台";
+        PresentationHint.Text = $"按 {_appSettings.ReturnToDirectorShortcut} 返回导播台";
+        PresentationBlackoutFallbackButton.ToolTip = $"快捷键 {_appSettings.BlackoutShortcut} 注册失败时的备用黑场按钮";
+        PresentationReturnFallbackButton.ToolTip = $"快捷键 {_appSettings.ReturnToDirectorShortcut} 注册失败时的备用返回按钮";
+        BlackoutReturnFallbackButton.ToolTip = $"快捷键 {_appSettings.ReturnToDirectorShortcut} 注册失败时，点击返回导播台";
+    }
+
+    private void UpdateHotkeyFallbackButtons()
+    {
+        var blackoutUnavailable = _hotkeyRegistrationFailures.Any(shortcut =>
+            GlobalHotkeyService.AreEquivalent(shortcut, _appSettings.BlackoutShortcut));
+        var returnUnavailable = _hotkeyRegistrationFailures.Any(shortcut =>
+            GlobalHotkeyService.AreEquivalent(shortcut, _appSettings.ReturnToDirectorShortcut));
+        PresentationBlackoutFallbackButton.Visibility = blackoutUnavailable ? Visibility.Visible : Visibility.Collapsed;
+        PresentationReturnFallbackButton.Visibility = returnUnavailable ? Visibility.Visible : Visibility.Collapsed;
+        BlackoutReturnFallbackButton.Visibility = returnUnavailable ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void Settings_OnClick(object sender, RoutedEventArgs e)
     {
         if (SceneList.SelectedItem is not SceneDefinition scene)
@@ -181,6 +223,7 @@ public partial class MainWindow : Window
         {
             var deleteIndex = _scenes.FindIndex(item => item.Id == deleteId);
             if (deleteIndex < 0) return;
+            ReleaseSceneRuntime(_scenes[deleteIndex]);
             _scenes.RemoveAt(deleteIndex);
             RefreshSceneList(Math.Min(deleteIndex, _scenes.Count - 1));
             RegisterHotkeys();
@@ -192,15 +235,27 @@ public partial class MainWindow : Window
         if (editor.Result is not SceneDefinition updated) return;
         var duplicate = _scenes.FirstOrDefault(item =>
             item.Id != editor.OriginalSceneId &&
-            string.Equals(item.Shortcut, updated.Shortcut, StringComparison.OrdinalIgnoreCase));
+            GlobalHotkeyService.AreEquivalent(item.Shortcut, updated.Shortcut));
         if (duplicate is not null)
         {
             MessageBox.Show(this, $"快捷键“{updated.Shortcut}”已绑定到场景“{duplicate.Name}”，请使用其他快捷键。", "快捷键重复", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
+        if (GlobalHotkeyService.AreEquivalent(updated.Shortcut, _appSettings.BlackoutShortcut) ||
+            GlobalHotkeyService.AreEquivalent(updated.Shortcut, _appSettings.ReturnToDirectorShortcut))
+        {
+            MessageBox.Show(this, "该快捷键已用于黑场或返回导播台，请选择其他组合键。", "快捷键重复", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
 
         var existingIndex = editor.OriginalSceneId is null ? -1 : _scenes.FindIndex(item => item.Id == editor.OriginalSceneId);
-        if (existingIndex >= 0) _scenes[existingIndex] = updated;
+        if (existingIndex >= 0)
+        {
+            var previous = _scenes[existingIndex];
+            if (previous.SourceKind != updated.SourceKind || !string.Equals(previous.Source, updated.Source, StringComparison.OrdinalIgnoreCase))
+                ReleaseSceneRuntime(previous);
+            _scenes[existingIndex] = updated;
+        }
         else
         {
             _scenes.Add(updated);
@@ -228,6 +283,25 @@ public partial class MainWindow : Window
         SceneList.SelectedIndex = Math.Clamp(selectedIndex, 0, _scenes.Count - 1);
     }
 
+    private void ReleaseSceneRuntime(SceneDefinition scene)
+    {
+        if (_currentScene?.Id == scene.Id || _sceneHiddenForTransition?.Id == scene.Id)
+            ++_activationSequence;
+        if (_activeAudioScene?.Id == scene.Id) StopAudioPlayer();
+        if (_videoPlayers.TryGetValue(scene.Id, out var player)) StopAndRemoveVideo(scene.Id, player);
+        if (_activeVisualScene?.Id == scene.Id)
+        {
+            ImageSurface.Visibility = Visibility.Collapsed;
+            TextSurface.Visibility = Visibility.Collapsed;
+            WebSurface.Visibility = Visibility.Collapsed;
+            if (WebSurface.CoreWebView2 is not null) WebSurface.CoreWebView2.Stop();
+            _activeVisualScene = null;
+        }
+        if (_sceneHiddenForTransition?.Id == scene.Id) _sceneHiddenForTransition = null;
+        if (_currentScene?.Id == scene.Id) _currentScene = null;
+        UpdateBackgroundVisibility();
+    }
+
     private void ExportProfile_OnClick(object sender, RoutedEventArgs e)
     {
         var dialog = new SaveFileDialog
@@ -239,7 +313,7 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog() != true) return;
         try
         {
-            _sceneStore.ExportProfile(dialog.FileName, Path.GetFileNameWithoutExtension(dialog.FileName), _scenes, _appSettings.SafeBackgroundPath);
+            _sceneStore.ExportProfile(dialog.FileName, Path.GetFileNameWithoutExtension(dialog.FileName), _scenes, _appSettings);
             StatusText.Text = $"Profile 已导出：{dialog.FileName}";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -262,12 +336,16 @@ public partial class MainWindow : Window
             if (profile.Scenes is not { Count: > 0 })
                 throw new InvalidDataException("Profile 中没有可导入的场景。");
             var imported = profile.Scenes;
+            ValidateProfileHotkeys(imported, profile.Settings);
+            StopAllInternalMedia();
+            _activeVisualScene = null;
+            _currentScene = null;
             _scenes.Clear();
             _scenes.AddRange(imported);
-            _appSettings.SafeBackgroundPath = string.IsNullOrWhiteSpace(profile.SafeBackground) || profile.SafeBackground == "未设置"
-                ? string.Empty
-                : profile.SafeBackground;
+            _appSettings = profile.Settings;
+            if (_appSettings.SafeBackgroundPath == "未设置") _appSettings.SafeBackgroundPath = string.Empty;
             LoadSafeBackground();
+            UpdateShortcutTooltips();
             RefreshSceneList(0);
             RegisterHotkeys();
             SaveConfiguration();
@@ -277,6 +355,31 @@ public partial class MainWindow : Window
         {
             MessageBox.Show(this, ex.Message, "Profile 加载失败", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+    }
+
+    private static void ValidateProfileHotkeys(IReadOnlyList<SceneDefinition> scenes, AppSettings settings)
+    {
+        if (!GlobalHotkeyService.IsValidShortcut(settings.BlackoutShortcut))
+            throw new InvalidDataException($"Profile 中的黑场快捷键无效：{settings.BlackoutShortcut}");
+        if (!GlobalHotkeyService.IsValidShortcut(settings.ReturnToDirectorShortcut))
+            throw new InvalidDataException($"Profile 中的返回导播台快捷键无效：{settings.ReturnToDirectorShortcut}");
+
+        var used = new List<(string Shortcut, string Owner)>
+        {
+            (settings.BlackoutShortcut, "黑场"),
+            (settings.ReturnToDirectorShortcut, "返回导播台")
+        };
+        foreach (var scene in scenes)
+        {
+            if (!GlobalHotkeyService.IsValidShortcut(scene.Shortcut))
+                throw new InvalidDataException($"场景“{scene.Name}”包含无效快捷键：{scene.Shortcut}");
+            var duplicate = used.FirstOrDefault(item => GlobalHotkeyService.AreEquivalent(item.Shortcut, scene.Shortcut));
+            if (duplicate.Owner is not null)
+                throw new InvalidDataException($"快捷键“{scene.Shortcut}”与“{duplicate.Owner}”重复。");
+            used.Add((scene.Shortcut, scene.Name));
+        }
+        if (GlobalHotkeyService.AreEquivalent(settings.BlackoutShortcut, settings.ReturnToDirectorShortcut))
+            throw new InvalidDataException("黑场与返回导播台快捷键重复。");
     }
 
     private void StartPresentation_OnClick(object sender, RoutedEventArgs e)
@@ -308,12 +411,13 @@ public partial class MainWindow : Window
             FullscreenWindowService.CoverCurrentMonitor(this);
             PresentationOverlay.Focus();
         }));
-        StatusText.Text = "全屏演示中 · 按 Esc 返回导播台";
+        StatusText.Text = $"全屏演示中 · 按 {_appSettings.ReturnToDirectorShortcut} 返回导播台";
     }
 
-    private void Window_OnKeyDown(object sender, KeyEventArgs e)
+    private void ReturnToDirector()
     {
-        if (e.Key != Key.Escape || !_isPresentationMode) return;
+        if (!_isPresentationMode) return;
+        var restoreAfterBlackout = _isBlackout;
         _isBlackout = false;
         BlackoutOverlay.Visibility = Visibility.Collapsed;
         _isPresentationMode = false;
@@ -342,7 +446,11 @@ public partial class MainWindow : Window
         Height = _windowedBounds.Height;
         if (_windowedState == WindowState.Maximized) WindowState = WindowState.Maximized;
         Activate();
-        e.Handled = true;
+        if (restoreAfterBlackout)
+        {
+            RestoreSceneAfterBlackout();
+            Activate();
+        }
     }
 
     private void SceneList_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -352,25 +460,36 @@ public partial class MainWindow : Window
 
     private void Blackout_OnClick(object sender, RoutedEventArgs e) => ToggleBlackout();
 
+    private void ReturnFallback_OnClick(object sender, RoutedEventArgs e) => ReturnToDirector();
+
     private void ToggleBlackout()
     {
         if (!_isBlackout)
         {
             _isBlackout = true;
-            StopCurrentMedia(stopAllAudio: true);
+            if (_isPresentationMode)
+            {
+                Topmost = true;
+                Activate();
+            }
+            StopAllInternalMedia();
             BlackoutOverlay.Visibility = Visibility.Visible;
-            StatusText.Text = "黑场输出中 · Ctrl + Esc 或场景快捷键恢复";
+            StatusText.Text = $"黑场输出中 · {_appSettings.BlackoutShortcut} 或场景快捷键恢复";
             return;
         }
 
         _isBlackout = false;
         BlackoutOverlay.Visibility = Visibility.Collapsed;
-        if (_currentScene is not null) ActivateScene(_currentScene);
-        else StatusText.Text = "黑场已关闭";
+        RestoreSceneAfterBlackout();
     }
 
-    private async void ActivateScene(SceneDefinition scene)
+    private async void ActivateScene(SceneDefinition scene, bool skipTransition = false)
     {
+        var wasBlackout = _isBlackout;
+        var sequence = ++_activationSequence;
+        var isAudioScene = IsAudioScene(scene);
+        var visualSequence = isAudioScene ? _visualSequence : ++_visualSequence;
+        var previousVisualScene = _activeVisualScene ?? _sceneHiddenForTransition;
         _currentScene = scene;
         _isBlackout = false;
         BlackoutOverlay.Visibility = Visibility.Collapsed;
@@ -378,17 +497,68 @@ public partial class MainWindow : Window
         SceneMeta.Text = $"{scene.SourceKind} · {scene.Source} · {scene.Description}";
         PresentationSceneTitle.Text = scene.Name;
         StatusText.Text = $"已调度：{scene.Name} · {scene.Shortcut}";
-        StopCurrentMedia(scene);
+
+        if (IsAudioScene(scene))
+        {
+            if (wasBlackout && _activeVisualScene is { } visualScene)
+            {
+                _sceneHiddenForTransition = null;
+                ActivateScene(visualScene, skipTransition: true);
+                Dispatcher.BeginInvoke(new Action(() => ActivateScene(scene, skipTransition: true)));
+                return;
+            }
+            if (_sceneHiddenForTransition is { } pendingVisual)
+            {
+                _sceneHiddenForTransition = null;
+                ActivateScene(pendingVisual, skipTransition: true);
+                Dispatcher.BeginInvoke(new Action(() => ActivateScene(scene, skipTransition: true)));
+                return;
+            }
+            PlayAudioScene(scene);
+            ShowSceneTitle(scene, sequence);
+            return;
+        }
+
+        var returningToCachedVideo = IsVideoScene(scene) && _videoPlayers.ContainsKey(scene.Id);
+        var hardCut = previousVisualScene?.ContinueVideoOnSceneSwitch == true ||
+                      scene.ContinueVideoOnSceneSwitch || returningToCachedVideo;
+        _sceneHiddenForTransition = null;
+        if (_isPresentationMode && scene.SourceKind != SceneSourceKind.ExternalWindow)
+        {
+            Topmost = true;
+            Activate();
+        }
+        if (previousVisualScene?.Id != scene.Id)
+        {
+            DeactivateVisual(previousVisualScene);
+            if (_activeAudioScene is not null && !_activeAudioScene.ContinueAudioOnSceneSwitch)
+                StopAudioPlayer();
+
+            var transitionSeconds = Math.Clamp(_appSettings.SafeBackgroundTransitionSeconds, 0, 30);
+            if (!skipTransition && !hardCut && transitionSeconds > 0)
+            {
+                UpdateBackgroundVisibility();
+                _sceneHiddenForTransition = previousVisualScene;
+                await Task.Delay(TimeSpan.FromSeconds(transitionSeconds));
+                if (sequence != _activationSequence || _isBlackout) return;
+                _sceneHiddenForTransition = null;
+            }
+        }
+        if (sequence != _activationSequence || _isBlackout) return;
+
+        _activeVisualScene = scene;
         switch (scene.SourceKind)
         {
             case SceneSourceKind.ExternalWindow:
-                var activated = _externalWindows.TryActivate(scene.Source);
+                if (_isPresentationMode) Topmost = false;
+                var activated = _externalWindows.TryActivate(scene.Source, scene.ExternalWindowProcessName);
+                if (!activated && _isPresentationMode) Topmost = true;
                 StatusText.Text = activated
                     ? $"已激活外部窗口：{scene.Source} · {scene.Shortcut}"
-                    : $"未找到外部窗口：{scene.Source} · 可在设置中修改匹配标题";
+                    : $"未找到外部窗口：{scene.Source} · 可重新选择窗口或使用标题关键词";
                 break;
             case SceneSourceKind.LocalMedia:
-                PlayLocalMedia(scene);
+                ShowVideoScene(scene);
                 break;
             case SceneSourceKind.Image:
                 ShowSceneImage(scene.Source);
@@ -399,42 +569,43 @@ public partial class MainWindow : Window
                 SafeBackgroundText.Visibility = Visibility.Collapsed;
                 break;
             case SceneSourceKind.Url:
-                await NavigateToUrl(scene);
+                await NavigateToUrl(scene, visualSequence);
                 break;
         }
-        if (_currentScene?.Id != scene.Id || _isBlackout) return;
+        if (sequence != _activationSequence || _isBlackout) return;
+        ShowSceneTitle(scene, sequence);
+    }
+
+    private async void ShowSceneTitle(SceneDefinition scene, int sequence)
+    {
+        if (sequence != _activationSequence || _isBlackout) return;
         OverlayText.Text = scene.Name;
         TitleOverlay.Visibility = Visibility.Visible;
         await Task.Delay(TimeSpan.FromSeconds(5));
-        if (OverlayText.Text == scene.Name) TitleOverlay.Visibility = Visibility.Collapsed;
+        if (sequence == _activationSequence && OverlayText.Text == scene.Name)
+            TitleOverlay.Visibility = Visibility.Collapsed;
     }
 
-    private void StopCurrentMedia(SceneDefinition? nextScene = null, bool stopAllAudio = false)
-    {
-        VideoSurface.Stop();
-        VideoSurface.Source = null;
-        VideoSurface.Visibility = Visibility.Collapsed;
-        ImageSurface.Visibility = Visibility.Collapsed;
-        TextSurface.Visibility = Visibility.Collapsed;
-        if (WebSurface.CoreWebView2 is not null) WebSurface.CoreWebView2.Stop();
-        WebSurface.Visibility = Visibility.Collapsed;
-
-        var incomingAudio = nextScene?.SourceKind == SceneSourceKind.LocalMedia && IsAudioFile(nextScene.Source);
-        if (stopAllAudio || incomingAudio || (_activeAudioScene is not null && !_activeAudioScene.ContinueAudioOnSceneSwitch))
-        {
-            AudioPlayer.Stop();
-            AudioPlayer.Source = null;
-            _activeAudioScene = null;
-        }
-        UpdateBackgroundVisibility();
-    }
+    private static bool IsAudioScene(SceneDefinition scene) =>
+        scene.SourceKind == SceneSourceKind.LocalMedia && IsAudioFile(scene.Source);
 
     private static bool IsAudioFile(string source) =>
         new[] { ".mp3", ".wav", ".aac", ".m4a", ".wma", ".flac" }
             .Contains(Path.GetExtension(source).ToLowerInvariant());
 
-    private void PlayLocalMedia(SceneDefinition scene)
+    private static bool IsVideoScene(SceneDefinition scene) =>
+        scene.SourceKind == SceneSourceKind.LocalMedia && !IsAudioFile(scene.Source);
+
+    private void PlayAudioScene(SceneDefinition scene)
     {
+        if (_activeAudioScene?.Id == scene.Id)
+        {
+            AudioPlayer.Volume = Math.Clamp(scene.Volume, 0, 1);
+            _activeAudioScene = scene;
+            StatusText.Text = $"后台播放音频：{scene.Source}";
+            return;
+        }
+
         try
         {
             var path = Path.GetFullPath(scene.Source);
@@ -444,28 +615,130 @@ public partial class MainWindow : Window
                 return;
             }
 
-            var mediaUri = new Uri(path, UriKind.Absolute);
-            if (IsAudioFile(path))
-            {
-                AudioPlayer.Source = mediaUri;
-                AudioPlayer.Volume = Math.Clamp(scene.Volume, 0, 1);
-                AudioPlayer.Play();
-                _activeAudioScene = scene;
-                StatusText.Text = $"后台播放音频：{path}";
-                return;
-            }
-
-            VideoSurface.Source = mediaUri;
-            VideoSurface.Volume = Math.Clamp(scene.Volume, 0, 1);
-            VideoSurface.Visibility = Visibility.Visible;
-            SafeBackgroundText.Visibility = Visibility.Collapsed;
-            VideoSurface.Play();
-            StatusText.Text = $"播放视频：{path}";
+            StopAudioPlayer();
+            AudioPlayer.Source = new Uri(path, UriKind.Absolute);
+            AudioPlayer.Volume = Math.Clamp(scene.Volume, 0, 1);
+            AudioPlayer.Play();
+            _activeAudioScene = scene;
+            StatusText.Text = $"后台播放音频：{path}";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or UriFormatException or ArgumentException)
         {
             StatusText.Text = $"媒体文件打开失败：{ex.Message}";
         }
+    }
+
+    private void ShowVideoScene(SceneDefinition scene)
+    {
+        try
+        {
+            MediaElement player;
+            if (_videoPlayers.TryGetValue(scene.Id, out var cachedPlayer))
+            {
+                player = cachedPlayer;
+            }
+            else
+            {
+                var path = Path.GetFullPath(scene.Source);
+                if (!File.Exists(path))
+                {
+                    StatusText.Text = $"找不到视频文件：{path}";
+                    return;
+                }
+
+                player = new MediaElement
+                {
+                    LoadedBehavior = MediaState.Manual,
+                    UnloadedBehavior = MediaState.Manual,
+                    Stretch = System.Windows.Media.Stretch.Uniform,
+                    Visibility = Visibility.Collapsed
+                };
+                _videoPlayers[scene.Id] = player;
+                VideoPlayerHost.Children.Add(player);
+                player.Source = new Uri(path, UriKind.Absolute);
+            }
+
+            player.Volume = Math.Clamp(scene.Volume, 0, 1);
+            player.Visibility = Visibility.Visible;
+            player.Play();
+            SafeBackgroundText.Visibility = Visibility.Collapsed;
+            StatusText.Text = $"播放视频：{scene.Source}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or UriFormatException or ArgumentException)
+        {
+            StatusText.Text = $"视频文件打开失败：{ex.Message}";
+        }
+    }
+
+    private void DeactivateVisual(SceneDefinition? scene)
+    {
+        if (scene is null) return;
+
+        if (IsVideoScene(scene) && _videoPlayers.TryGetValue(scene.Id, out var player))
+        {
+            player.Visibility = Visibility.Collapsed;
+            if (scene.ContinueVideoOnSceneSwitch)
+                player.Volume = scene.VideoAudioToBus ? Math.Clamp(scene.Volume, 0, 1) : 0;
+            else
+                StopAndRemoveVideo(scene.Id, player);
+        }
+
+        ImageSurface.Visibility = Visibility.Collapsed;
+        TextSurface.Visibility = Visibility.Collapsed;
+        if (WebSurface.CoreWebView2 is not null) WebSurface.CoreWebView2.Stop();
+        WebSurface.Visibility = Visibility.Collapsed;
+        _activeVisualScene = null;
+        UpdateBackgroundVisibility();
+    }
+
+    private void StopAndRemoveVideo(string sceneId, MediaElement player)
+    {
+        try
+        {
+            player.Stop();
+            player.Source = null;
+        }
+        catch (InvalidOperationException) { }
+        VideoPlayerHost.Children.Remove(player);
+        _videoPlayers.Remove(sceneId);
+    }
+
+    private void StopAudioPlayer()
+    {
+        try
+        {
+            AudioPlayer.Stop();
+            AudioPlayer.Source = null;
+        }
+        catch (InvalidOperationException) { }
+        _activeAudioScene = null;
+    }
+
+    private void StopAllInternalMedia()
+    {
+        ++_activationSequence;
+        ++_visualSequence;
+        if (_sceneHiddenForTransition is not null)
+            _activeVisualScene = _sceneHiddenForTransition;
+        _sceneHiddenForTransition = null;
+        StopAudioPlayer();
+        foreach (var entry in _videoPlayers.ToArray()) StopAndRemoveVideo(entry.Key, entry.Value);
+        ImageSurface.Visibility = Visibility.Collapsed;
+        TextSurface.Visibility = Visibility.Collapsed;
+        WebSurface.Visibility = Visibility.Collapsed;
+        if (WebSurface.CoreWebView2 is not null) WebSurface.CoreWebView2.Stop();
+        UpdateBackgroundVisibility();
+    }
+
+    private void RestoreSceneAfterBlackout()
+    {
+        var visualScene = _activeVisualScene;
+        var selectedScene = _currentScene;
+        if (visualScene is not null) ActivateScene(visualScene, skipTransition: true);
+        if (selectedScene is not null && IsAudioScene(selectedScene))
+            ActivateScene(selectedScene, skipTransition: true);
+        else if (visualScene is null && selectedScene is not null)
+            ActivateScene(selectedScene, skipTransition: true);
     }
 
     private void ShowSceneImage(string source)
@@ -494,7 +767,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task NavigateToUrl(SceneDefinition scene)
+    private async Task NavigateToUrl(SceneDefinition scene, int visualSequence)
     {
         var source = scene.Source;
         if (!Uri.TryCreate(source, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
@@ -506,7 +779,7 @@ public partial class MainWindow : Window
         try
         {
             await WebSurface.EnsureCoreWebView2Async();
-            if (_currentScene?.Id != scene.Id || _isBlackout) return;
+            if (visualSequence != _visualSequence || _isBlackout) return;
             WebSurface.Visibility = Visibility.Visible;
             SafeBackgroundText.Visibility = Visibility.Collapsed;
             WebSurface.CoreWebView2.Navigate(uri.ToString());

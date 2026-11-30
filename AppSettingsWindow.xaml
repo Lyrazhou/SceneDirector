@@ -1,0 +1,37 @@
+<Window x:Class="SceneDirector.AppSettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="演示与转场设置" Height="430" Width="620" WindowStartupLocation="CenterOwner"
+        Background="#0B1118" Foreground="#EDF4FA" ResizeMode="NoResize">
+    <Grid Margin="24">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="175"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <TextBlock Grid.Row="0" Grid.ColumnSpan="2" Text="演示与转场设置" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,20"/>
+
+        <TextBlock Grid.Row="1" Text="黑场快捷键" VerticalAlignment="Center" Margin="0,0,16,14"/>
+        <TextBox x:Name="BlackoutShortcutBox" Grid.Row="1" Grid.Column="1" Padding="8" Margin="0,0,0,14" ToolTip="例如 Ctrl + Shift + B"/>
+        <TextBlock Grid.Row="2" Text="返回导播台快捷键" VerticalAlignment="Center" Margin="0,0,16,14"/>
+        <TextBox x:Name="ReturnShortcutBox" Grid.Row="2" Grid.Column="1" Padding="8" Margin="0,0,0,14" ToolTip="默认 Ctrl + `，用于退出全屏演示"/>
+
+        <TextBlock Grid.Row="3" Text="保底图转场时长" VerticalAlignment="Center" Margin="0,0,16,14"/>
+        <Grid Grid.Row="3" Grid.Column="1" Margin="0,0,0,14">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
+            <Slider x:Name="TransitionSlider" Minimum="0" Maximum="30" TickFrequency="0.1" IsSnapToTickEnabled="True"
+                    ValueChanged="TransitionSlider_OnValueChanged" VerticalAlignment="Center"/>
+            <TextBlock x:Name="TransitionValueText" Grid.Column="1" Text="1.0 秒" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+        </Grid>
+
+        <TextBlock Grid.Row="4" Grid.ColumnSpan="2" TextWrapping="Wrap" Foreground="#9AAABD" VerticalAlignment="Top" Margin="0,4,0,0">
+            <Run Text="转场时长为 0.0 秒时直接切换；续播视频的切场始终硬切。"/><LineBreak/>
+            <Run Text="快捷键须包含 Ctrl、Alt、Shift 或 Windows 修饰键；若被系统或其他程序占用，启动时会提示。"/>
+        </TextBlock>
+
+        <StackPanel Grid.Row="5" Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom">
+            <Button Content="取消" IsCancel="True" Padding="20,8" Margin="0,0,8,0"/>
+            <Button Content="保存设置" IsDefault="True" Click="SaveButton_OnClick" Padding="20,8" Background="#4FD1C5" Foreground="#0B1118"/>
+        </StackPanel>
+    </Grid>
+</Window>

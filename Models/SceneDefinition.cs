@@ -21,4 +21,7 @@ public sealed record SceneDefinition(
 {
     public double Volume { get; init; } = 1.0;
     public bool ContinueAudioOnSceneSwitch { get; init; }
+    public bool ContinueVideoOnSceneSwitch { get; init; }
+    public bool VideoAudioToBus { get; init; } = true;
+    public string ExternalWindowProcessName { get; init; } = string.Empty;
 }

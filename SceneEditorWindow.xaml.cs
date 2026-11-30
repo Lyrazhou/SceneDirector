@@ -9,6 +9,9 @@ namespace SceneDirector;
 public partial class SceneEditorWindow : Window
 {
     private string? _editingSceneId;
+    private string _externalWindowProcessName = string.Empty;
+    private string _selectedWindowTitle = string.Empty;
+
     public SceneDefinition? Result { get; private set; }
     public bool DeleteRequested { get; private set; }
     public string? OriginalSceneId => _editingSceneId;
@@ -29,9 +32,17 @@ public partial class SceneEditorWindow : Window
         NameBox.Text = scene.Name;
         SourceKindList.SelectedItem = scene.SourceKind;
         SourceBox.Text = scene.Source;
+        _externalWindowProcessName = scene.ExternalWindowProcessName;
+        _selectedWindowTitle = scene.Source;
         DescriptionBox.Text = scene.Description;
         VolumeSlider.Value = Math.Clamp(scene.Volume, 0, 1);
-        ContinueAudioCheck.IsChecked = scene.ContinueAudioOnSceneSwitch;
+        ContinuePlaybackCheck.IsChecked = scene.SourceKind switch
+        {
+            SceneSourceKind.LocalMedia when IsAudioFile(scene.Source) => scene.ContinueAudioOnSceneSwitch,
+            SceneSourceKind.LocalMedia when IsVideoFile(scene.Source) => scene.ContinueVideoOnSceneSwitch,
+            _ => false
+        };
+        VideoAudioBusCheck.IsChecked = scene.VideoAudioToBus;
         DeleteButton.IsEnabled = true;
         SaveButton.Content = "保存修改";
     }
@@ -41,13 +52,16 @@ public partial class SceneEditorWindow : Window
     private void StartNewShortcut()
     {
         _editingSceneId = null;
+        _externalWindowProcessName = string.Empty;
+        _selectedWindowTitle = string.Empty;
         ShortcutBox.Clear();
         NameBox.Clear();
         SourceBox.Clear();
         DescriptionBox.Clear();
         SourceKindList.SelectedItem = SceneSourceKind.Placeholder;
         VolumeSlider.Value = 1.0;
-        ContinueAudioCheck.IsChecked = false;
+        ContinuePlaybackCheck.IsChecked = false;
+        VideoAudioBusCheck.IsChecked = true;
         DeleteButton.IsEnabled = false;
         SaveButton.Content = "创建快捷键";
         UpdateSourceOptions();
@@ -55,20 +69,40 @@ public partial class SceneEditorWindow : Window
     }
 
     private void SourceKindList_OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) => UpdateSourceOptions();
-    private void SourceBox_OnTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) => UpdateSourceOptions();
+
+    private void SourceBox_OnTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+    {
+        if (!string.Equals(SourceBox.Text, _selectedWindowTitle, StringComparison.Ordinal))
+            _externalWindowProcessName = string.Empty;
+        UpdateSourceOptions();
+    }
 
     private void UpdateSourceOptions()
     {
         if (BrowseButton is null || SourceKindList is null) return;
+
         var isLocalMedia = SourceKindList.SelectedItem is SceneSourceKind.LocalMedia;
         var isImage = SourceKindList.SelectedItem is SceneSourceKind.Image;
+        var isExternalWindow = SourceKindList.SelectedItem is SceneSourceKind.ExternalWindow;
+        var extension = Path.GetExtension(SourceBox.Text.Trim()).ToLowerInvariant();
+        var isAudio = isLocalMedia && IsAudioExtension(extension);
+        var isVideo = isLocalMedia && IsVideoExtension(extension);
+
         BrowseButton.IsEnabled = isLocalMedia || isImage;
+        WindowPickButton.IsEnabled = isExternalWindow;
         VolumeSlider.IsEnabled = isLocalMedia;
-        var extension = Path.GetExtension(SourceBox.Text).ToLowerInvariant();
-        var isAudio = isLocalMedia && new[] { ".mp3", ".wav", ".aac", ".m4a", ".wma", ".flac" }.Contains(extension);
-        ContinueAudioCheck.IsEnabled = isAudio;
-        if (!isAudio) ContinueAudioCheck.IsChecked = false;
+        ContinuePlaybackCheck.IsEnabled = isAudio || isVideo;
+        ContinuePlaybackCheck.Content = isAudio
+            ? "切换到其他场景时继续播放此音乐"
+            : isVideo
+                ? "切换到其他场景时继续播放此视频"
+                : "切换到其他场景时继续播放";
+        VideoAudioBusCheck.IsEnabled = isVideo && ContinuePlaybackCheck.IsChecked == true;
+        if (!isAudio && !isVideo) ContinuePlaybackCheck.IsChecked = false;
+        if (!isVideo) VideoAudioBusCheck.IsChecked = true;
     }
+
+    private void PlaybackOptions_OnChanged(object sender, RoutedEventArgs e) => UpdateSourceOptions();
 
     private void VolumeSlider_OnValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
@@ -85,6 +119,17 @@ public partial class SceneEditorWindow : Window
         if (dialog.ShowDialog(this) == true) SourceBox.Text = dialog.FileName;
     }
 
+    private void WindowPickButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        var picker = new WindowPickerWindow { Owner = this };
+        if (picker.ShowDialog() != true || picker.SelectedWindow is not { } selected) return;
+
+        SourceKindList.SelectedItem = SceneSourceKind.ExternalWindow;
+        _selectedWindowTitle = selected.Title;
+        SourceBox.Text = selected.Title;
+        _externalWindowProcessName = selected.ProcessName;
+    }
+
     private void SaveButton_OnClick(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrWhiteSpace(ShortcutBox.Text) || string.IsNullOrWhiteSpace(NameBox.Text))
@@ -94,7 +139,7 @@ public partial class SceneEditorWindow : Window
         }
         if (!GlobalHotkeyService.IsValidShortcut(ShortcutBox.Text.Trim()))
         {
-            MessageBox.Show(this, "当前仅支持 Ctrl、Alt、Shift 或 Windows 键与 F1-F12 组合，例如 Ctrl + Shift + F6。Ctrl + Esc 保留给黑场功能。", "快捷键格式无效", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, "快捷键格式无效。可使用 Ctrl、Alt、Shift 或 Windows 键与 F1-F12、字母、数字或反引号组合；Esc 保留为系统按键。", "快捷键格式无效", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         if (SourceKindList.SelectedItem is not SceneSourceKind sourceKind)
@@ -117,7 +162,10 @@ public partial class SceneEditorWindow : Window
             DescriptionBox.Text.Trim())
         {
             Volume = VolumeSlider.Value,
-            ContinueAudioOnSceneSwitch = ContinueAudioCheck.IsEnabled && ContinueAudioCheck.IsChecked == true
+            ContinueAudioOnSceneSwitch = sourceKind == SceneSourceKind.LocalMedia && IsAudioFile(SourceBox.Text) && ContinuePlaybackCheck.IsChecked == true,
+            ContinueVideoOnSceneSwitch = sourceKind == SceneSourceKind.LocalMedia && IsVideoFile(SourceBox.Text) && ContinuePlaybackCheck.IsChecked == true,
+            VideoAudioToBus = VideoAudioBusCheck.IsChecked == true,
+            ExternalWindowProcessName = sourceKind == SceneSourceKind.ExternalWindow ? _externalWindowProcessName : string.Empty
         };
         DialogResult = true;
     }
@@ -132,4 +180,9 @@ public partial class SceneEditorWindow : Window
         DeleteRequested = true;
         DialogResult = true;
     }
+
+    private static bool IsAudioFile(string source) => IsAudioExtension(Path.GetExtension(source).ToLowerInvariant());
+    private static bool IsVideoFile(string source) => IsVideoExtension(Path.GetExtension(source).ToLowerInvariant());
+    private static bool IsAudioExtension(string extension) => new[] { ".mp3", ".wav", ".aac", ".m4a", ".wma", ".flac" }.Contains(extension);
+    private static bool IsVideoExtension(string extension) => new[] { ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".m4v" }.Contains(extension);
 }

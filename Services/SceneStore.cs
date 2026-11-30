@@ -20,7 +20,7 @@ public sealed class SceneStore
         try
         {
             if (File.Exists(_settingsPath))
-                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(_settingsPath), Options) ?? new AppSettings();
+                return NormalizeSettings(JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(_settingsPath), Options));
         }
         catch (JsonException) { }
         catch (IOException) { }
@@ -31,7 +31,7 @@ public sealed class SceneStore
     public void SaveSettings(AppSettings settings)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
-        File.WriteAllText(_settingsPath, JsonSerializer.Serialize(settings, Options));
+        File.WriteAllText(_settingsPath, JsonSerializer.Serialize(NormalizeSettings(settings), Options));
     }
 
     public IReadOnlyList<SceneDefinition> LoadOrCreate(IReadOnlyList<SceneDefinition> defaults)
@@ -41,7 +41,7 @@ public sealed class SceneStore
             if (File.Exists(_filePath))
             {
                 var scenes = JsonSerializer.Deserialize<List<SceneDefinition>>(File.ReadAllText(_filePath), Options);
-                if (scenes is { Count: > 0 }) return scenes;
+                if (scenes is { Count: > 0 }) return NormalizeScenes(scenes);
             }
         }
         catch (JsonException)
@@ -62,13 +62,26 @@ public sealed class SceneStore
 
     public void ExportProfile(string filePath, string name, IEnumerable<SceneDefinition> scenes, string safeBackground = "")
     {
+        var settings = new AppSettings
+        {
+            SafeBackgroundPath = safeBackground ?? string.Empty
+        };
+        ExportProfile(filePath, name, scenes, settings);
+    }
+
+    public void ExportProfile(string filePath, string name, IEnumerable<SceneDefinition> scenes, AppSettings settings)
+    {
+        var normalizedSettings = NormalizeSettings(settings);
         var profile = new SceneProfile(
-            name,
+            string.IsNullOrWhiteSpace(name) ? "未命名配置" : name,
             Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown",
             DateTime.Now,
             "主屏模式",
-            safeBackground,
-            scenes.ToList());
+            normalizedSettings.SafeBackgroundPath,
+            NormalizeScenes(scenes))
+        {
+            Settings = normalizedSettings
+        };
         File.WriteAllText(filePath, JsonSerializer.Serialize(profile, Options));
     }
 
@@ -79,7 +92,70 @@ public sealed class SceneStore
         return profile.Scenes;
     }
 
-    public SceneProfile ImportProfileDocument(string filePath) =>
-        JsonSerializer.Deserialize<SceneProfile>(File.ReadAllText(filePath), Options)
-        ?? throw new InvalidDataException("Profile 文件为空或格式不正确。");
+    public SceneProfile ImportProfileDocument(string filePath)
+    {
+        var profile = JsonSerializer.Deserialize<SceneProfile>(File.ReadAllText(filePath), Options)
+            ?? throw new InvalidDataException("Profile 文件为空或格式不正确。");
+
+        var settings = NormalizeSettings(profile.Settings);
+        var legacySafeBackground = profile.SafeBackground ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(settings.SafeBackgroundPath) && !string.IsNullOrWhiteSpace(legacySafeBackground))
+            settings.SafeBackgroundPath = legacySafeBackground;
+
+        var scenes = NormalizeScenes(profile.Scenes);
+        return profile with
+        {
+            Name = string.IsNullOrWhiteSpace(profile.Name) ? "未命名配置" : profile.Name,
+            ProductVersion = string.IsNullOrWhiteSpace(profile.ProductVersion) ? "unknown" : profile.ProductVersion,
+            SavedAt = profile.SavedAt == default ? DateTime.Now : profile.SavedAt,
+            DisplayMode = string.IsNullOrWhiteSpace(profile.DisplayMode) ? "主屏模式" : profile.DisplayMode,
+            SafeBackground = legacySafeBackground,
+            Scenes = scenes,
+            Settings = settings
+        };
+    }
+
+    private static AppSettings NormalizeSettings(AppSettings? settings)
+    {
+        settings ??= new AppSettings();
+        var transitionSeconds = settings.SafeBackgroundTransitionSeconds;
+        if (double.IsNaN(transitionSeconds) || double.IsInfinity(transitionSeconds))
+            transitionSeconds = 1.0;
+        else
+            transitionSeconds = Math.Clamp(transitionSeconds, 0, 30);
+
+        return new AppSettings
+        {
+            SafeBackgroundPath = settings.SafeBackgroundPath ?? string.Empty,
+            SafeBackgroundTransitionSeconds = transitionSeconds,
+            BlackoutShortcut = string.IsNullOrWhiteSpace(settings.BlackoutShortcut) ? "Ctrl + Shift + B" : settings.BlackoutShortcut,
+            ReturnToDirectorShortcut = string.IsNullOrWhiteSpace(settings.ReturnToDirectorShortcut) ? "Ctrl + `" : settings.ReturnToDirectorShortcut
+        };
+    }
+
+    private static List<SceneDefinition> NormalizeScenes(IEnumerable<SceneDefinition>? scenes)
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        return scenes?.Where(scene => scene is not null)
+            .Select(scene =>
+            {
+                var id = scene.Id;
+                if (string.IsNullOrWhiteSpace(id) || !ids.Add(id))
+                {
+                    do id = Guid.NewGuid().ToString("N"); while (!ids.Add(id));
+                }
+
+                return scene with
+                {
+                    Id = id,
+                    Name = scene.Name ?? string.Empty,
+                    Shortcut = scene.Shortcut ?? string.Empty,
+                    Source = scene.Source ?? string.Empty,
+                    Description = scene.Description ?? string.Empty,
+                    Volume = double.IsFinite(scene.Volume) ? Math.Clamp(scene.Volume, 0, 1) : 1.0,
+                    ExternalWindowProcessName = scene.ExternalWindowProcessName ?? string.Empty
+                };
+            })
+            .ToList() ?? new List<SceneDefinition>();
+    }
 }

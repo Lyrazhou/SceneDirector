@@ -6,4 +6,8 @@ public sealed record SceneProfile(
     DateTime SavedAt,
     string DisplayMode,
     string SafeBackground,
-    IReadOnlyList<SceneDefinition> Scenes);
+    IReadOnlyList<SceneDefinition> Scenes)
+{
+    // 保留旧字段与 positional 构造函数，同时让新 Profile 携带完整应用设置。
+    public AppSettings Settings { get; init; } = new();
+}

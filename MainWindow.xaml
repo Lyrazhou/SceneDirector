@@ -11,12 +11,13 @@
                 <Button Content="保存配置" Click="SaveConfiguration_OnClick" Margin="4" Padding="16,8"/>
                 <Button Content="导出 Profile" Click="ExportProfile_OnClick" Margin="8,0,0,0" Padding="18,8"/>
                 <Button Content="加载 Profile" Click="ImportProfile_OnClick" Margin="8,0,0,0" Padding="18,8"/>
-                <Button Content="设置保底图" Click="SetSafeBackground_OnClick" Margin="4" Padding="16,8"/>
-                <Button Content="清除底图" Click="ClearSafeBackground_OnClick" Margin="4" Padding="16,8"/>
-                <Button Content="黑场" Click="Blackout_OnClick" Margin="4" Padding="16,8" Background="#20242A" Foreground="White"/>
+                <Button Content="设置保底图" Click="SetSafeBackground_OnClick" Margin="4" Padding="16,8" ToolTip="选择常驻保底背景图片"/>
+                <Button Content="清除底图" Click="ClearSafeBackground_OnClick" Margin="4" Padding="16,8" ToolTip="清除自定义保底背景"/>
+                <Button x:Name="BlackoutButton" Content="黑场" Click="Blackout_OnClick" Margin="4" Padding="16,8" Background="#20242A" Foreground="White" ToolTip="黑场快捷键：Ctrl + Shift + B"/>
+                <Button Content="演示设置" Click="OpenAppSettings_OnClick" Margin="4" Padding="16,8" ToolTip="设置黑场、返回快捷键和保底图转场时长"/>
                 <Button Content="新建快捷键" Click="CreateShortcut_OnClick" Margin="8,0,0,0" Padding="18,8"/>
                 <Button Content="编辑设置" Click="Settings_OnClick" Margin="8,0,0,0" Padding="18,8"/>
-                <Button Content="全屏开始" Click="StartPresentation_OnClick" Margin="8,0,0,0" Padding="18,8" Background="#4FD1C5" Foreground="#0B1118"/>
+                <Button x:Name="StartPresentationButton" Content="全屏开始" Click="StartPresentation_OnClick" Margin="8,0,0,0" Padding="18,8" Background="#4FD1C5" Foreground="#0B1118" ToolTip="开始全屏演示"/>
             </WrapPanel>
             <StackPanel>
                 <TextBlock Text="场景导播台" FontSize="28" FontWeight="SemiBold"/>
@@ -59,7 +60,7 @@
                             <Image x:Name="SafeBackgroundImage" Stretch="UniformToFill" Visibility="Collapsed"/>
                             <TextBlock x:Name="SafeBackgroundText" Text="常驻底图 / 安全底图" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526477" FontSize="20"/>
                             <Image x:Name="ImageSurface" Stretch="Uniform" Visibility="Collapsed"/>
-                            <MediaElement x:Name="VideoSurface" LoadedBehavior="Manual" UnloadedBehavior="Stop" Stretch="Uniform" Visibility="Collapsed"/>
+                            <Grid x:Name="VideoPlayerHost"/>
                             <wv2:WebView2 x:Name="WebSurface" Visibility="Collapsed"/>
                             <TextBlock x:Name="TextSurface" Visibility="Collapsed" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="48" FontSize="36" TextAlignment="Center"/>
                             <MediaElement x:Name="AudioPlayer" Width="1" Height="1" Opacity="0" LoadedBehavior="Manual" UnloadedBehavior="Stop"/>
@@ -73,12 +74,18 @@
             </Border>
         </Grid>
         <StatusBar x:Name="FooterStatus" Grid.Row="2" Margin="0,18,0,0" Background="Transparent" Foreground="{StaticResource MutedBrush}">
-            <StatusBarItem Content="单机模式"/><Separator/><StatusBarItem Content="底图保护：已启用"/><Separator/><StatusBarItem Content="阶段二预览版"/>
+            <StatusBarItem Content="单机模式"/><Separator/><StatusBarItem Content="底图保护：可配置转场"/><Separator/><StatusBarItem Content="阶段二/三预览版"/>
         </StatusBar>
-        <Grid x:Name="PresentationOverlay" Grid.RowSpan="3" Background="Transparent" Visibility="Collapsed" Focusable="True" KeyDown="Window_OnKeyDown">
+        <Grid x:Name="PresentationOverlay" Grid.RowSpan="3" Background="Transparent" Visibility="Collapsed" Focusable="True">
             <TextBlock x:Name="PresentationSceneTitle" Text="尚未选择场景" Visibility="Collapsed"/>
-            <TextBlock x:Name="PresentationHint" Text="按 Esc 返回场景导播台" Visibility="Collapsed"/>
+            <TextBlock x:Name="PresentationHint" Text="按 Ctrl + ` 返回场景导播台" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,32" Foreground="#8292A5" FontSize="16"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="20">
+                <Button x:Name="PresentationBlackoutFallbackButton" Content="黑场" Click="Blackout_OnClick" Visibility="Collapsed" Margin="0,0,8,0" Padding="16,8" ToolTip="备用黑场按钮"/>
+                <Button x:Name="PresentationReturnFallbackButton" Content="返回导播台" Click="ReturnFallback_OnClick" Visibility="Collapsed" Padding="16,8" ToolTip="备用返回按钮"/>
+            </StackPanel>
         </Grid>
-        <Grid x:Name="BlackoutOverlay" Grid.RowSpan="3" Background="Black" Visibility="Collapsed" IsHitTestVisible="False"/>
+        <Grid x:Name="BlackoutOverlay" Grid.RowSpan="3" Background="Black" Visibility="Collapsed">
+            <Button x:Name="BlackoutReturnFallbackButton" Content="返回导播台" Click="ReturnFallback_OnClick" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="20" Padding="16,8" Visibility="Collapsed" ToolTip="返回快捷键注册失败时的备用操作"/>
+        </Grid>
     </Grid>
 </Window>

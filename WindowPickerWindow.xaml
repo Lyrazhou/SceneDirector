@@ -1,0 +1,34 @@
+<Window x:Class="SceneDirector.WindowPickerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="选择窗口" Height="460" Width="720" MinHeight="320" MinWidth="520"
+        WindowStartupLocation="CenterOwner" Background="#0B1118" Foreground="#EDF4FA">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Text="选择要使用的窗口" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14"/>
+
+        <ListView x:Name="WindowList" Grid.Row="1" SelectionMode="Single"
+                  MouseDoubleClick="WindowList_OnMouseDoubleClick"
+                  Background="#111A24" Foreground="#EDF4FA" BorderBrush="#334252">
+            <ListView.View>
+                <GridView>
+                    <GridViewColumn Header="窗口标题" Width="420" DisplayMemberBinding="{Binding Title}"/>
+                    <GridViewColumn Header="进程名" Width="220" DisplayMemberBinding="{Binding ProcessName}"/>
+                </GridView>
+            </ListView.View>
+        </ListView>
+
+        <DockPanel Grid.Row="2" Margin="0,14,0,0" LastChildFill="False">
+            <TextBlock x:Name="StatusText" DockPanel.Dock="Left" VerticalAlignment="Center" Foreground="#AAB8C5"/>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button Content="取消" IsCancel="True" Padding="18,8" Margin="0,0,8,0"/>
+                <Button Content="确认" IsDefault="True" Click="ConfirmButton_OnClick" Padding="20,8" Background="#4FD1C5" Foreground="#0B1118"/>
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>
