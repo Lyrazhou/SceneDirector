@@ -7,6 +7,7 @@
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <DockPanel Margin="0,0,0,20">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button Content="保存配置" Click="SaveConfiguration_OnClick" Margin="8,0,0,0" Padding="18,8"/>
                 <Button Content="设置" Margin="8,0,0,0" Padding="18,8"/>
                 <Button Content="运行模式" Margin="8,0,0,0" Padding="18,8" Background="#4FD1C5" Foreground="#0B1118"/>
             </StackPanel>

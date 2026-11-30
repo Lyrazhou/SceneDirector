@@ -7,6 +7,7 @@ namespace SceneDirector;
 public partial class MainWindow : Window
 {
     private readonly GlobalHotkeyService _hotkeys;
+    private readonly SceneStore _sceneStore = new();
     private readonly List<SceneDefinition> _scenes =
     [
         new("ppt-a", "PPT-A", "Ctrl + Shift + F1", SceneSourceKind.ExternalWindow, "PowerPoint 窗口", "切换到已打开的 PPT-A"),
@@ -19,6 +20,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        var savedScenes = _sceneStore.LoadOrCreate(_scenes);
+        _scenes.Clear();
+        _scenes.AddRange(savedScenes);
         SceneList.ItemsSource = _scenes;
         SceneList.DisplayMemberPath = nameof(SceneDefinition.Name);
         _hotkeys = new GlobalHotkeyService(this);
@@ -28,6 +32,12 @@ public partial class MainWindow : Window
             _hotkeys.RegisterFunctionKey(i, () => Dispatcher.Invoke(() => ActivateScene(scene)));
         }
         Closed += (_, _) => _hotkeys.Dispose();
+    }
+
+    private void SaveConfiguration_OnClick(object sender, RoutedEventArgs e)
+    {
+        _sceneStore.Save(_scenes);
+        StatusText.Text = "场景配置已保存到本机用户配置目录。";
     }
 
     private void SceneList_OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)

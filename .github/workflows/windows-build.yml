@@ -18,7 +18,7 @@ jobs:
         with:
           dotnet-version: 8.0.x
       - name: Restore
-        run: dotnet restore SceneDirector.csproj
+        run: dotnet restore SceneDirector.csproj --runtime win-x64
       - name: Build
         run: dotnet build SceneDirector.csproj --configuration Release --no-restore --arch x64
       - name: Publish self-contained Windows build

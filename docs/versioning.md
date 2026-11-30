@@ -26,7 +26,7 @@ v + YYMMDD + 当日版本序号
 ```text
 AssemblyVersion: 261130.1.0
 FileVersion:     261130.1.0
-Informational:   v261130A
+Informational:   v261130B
 ```
 
 用户可见版本以 `InformationalVersion` 和 GitHub Release 标签为准。
