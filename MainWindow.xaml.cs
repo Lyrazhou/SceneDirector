@@ -1,0 +1,48 @@
+using System.Windows;
+using SceneDirector.Models;
+using SceneDirector.Services;
+
+namespace SceneDirector;
+
+public partial class MainWindow : Window
+{
+    private readonly GlobalHotkeyService _hotkeys;
+    private readonly List<SceneDefinition> _scenes =
+    [
+        new("ppt-a", "PPT-A", "Ctrl + Shift + F1", SceneSourceKind.ExternalWindow, "PowerPoint 窗口", "切换到已打开的 PPT-A"),
+        new("ppt-b", "PPT-B", "Ctrl + Shift + F2", SceneSourceKind.ExternalWindow, "PowerPoint 窗口", "切换到已打开的 PPT-B"),
+        new("music", "音乐播放", "Ctrl + Shift + F3", SceneSourceKind.LocalMedia, "music.mp3", "后台播放音频，保持当前画面"),
+        new("web", "后台网页", "Ctrl + Shift + F4", SceneSourceKind.ExternalWindow, "浏览器窗口", "切换到已经打开的网页"),
+        new("video", "视频片段", "Ctrl + Shift + F5", SceneSourceKind.LocalMedia, "video.mp4", "播放本地视频内容")
+    ];
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        SceneList.ItemsSource = _scenes;
+        SceneList.DisplayMemberPath = nameof(SceneDefinition.Name);
+        _hotkeys = new GlobalHotkeyService(this);
+        for (var i = 1; i <= _scenes.Count; i++)
+        {
+            var scene = _scenes[i - 1];
+            _hotkeys.RegisterFunctionKey(i, () => Dispatcher.Invoke(() => ActivateScene(scene)));
+        }
+        Closed += (_, _) => _hotkeys.Dispose();
+    }
+
+    private void SceneList_OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (SceneList.SelectedItem is SceneDefinition scene) ActivateScene(scene);
+    }
+
+    private async void ActivateScene(SceneDefinition scene)
+    {
+        SceneTitle.Text = scene.Name;
+        SceneMeta.Text = $"{scene.SourceKind} · {scene.Source} · {scene.Description}";
+        StatusText.Text = $"已调度：{scene.Name} · {scene.Shortcut}";
+        OverlayText.Text = scene.Name;
+        TitleOverlay.Visibility = Visibility.Visible;
+        await Task.Delay(TimeSpan.FromSeconds(5));
+        if (OverlayText.Text == scene.Name) TitleOverlay.Visibility = Visibility.Collapsed;
+    }
+}

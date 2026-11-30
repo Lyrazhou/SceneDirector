@@ -1,0 +1,10 @@
+<Application x:Class="SceneDirector.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             StartupUri="MainWindow.xaml">
+    <Application.Resources>
+        <SolidColorBrush x:Key="PanelBrush" Color="#16202B" />
+        <SolidColorBrush x:Key="AccentBrush" Color="#4FD1C5" />
+        <SolidColorBrush x:Key="MutedBrush" Color="#8FA3B8" />
+    </Application.Resources>
+</Application>
