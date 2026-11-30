@@ -8,6 +8,8 @@
         <DockPanel x:Name="HeaderDock" Margin="0,0,0,20">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                 <Button Content="保存配置" Click="SaveConfiguration_OnClick" Margin="8,0,0,0" Padding="18,8"/>
+                <Button Content="导出 Profile" Click="ExportProfile_OnClick" Margin="8,0,0,0" Padding="18,8"/>
+                <Button Content="加载 Profile" Click="ImportProfile_OnClick" Margin="8,0,0,0" Padding="18,8"/>
                 <Button Content="设置" Margin="8,0,0,0" Padding="18,8"/>
                 <Button Content="全屏开始" Click="StartPresentation_OnClick" Margin="8,0,0,0" Padding="18,8" Background="#4FD1C5" Foreground="#0B1118"/>
             </StackPanel>

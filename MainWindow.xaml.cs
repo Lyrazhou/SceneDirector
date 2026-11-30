@@ -1,4 +1,7 @@
 using System.Windows;
+using System.IO;
+using System.Text.Json;
+using Microsoft.Win32;
 using SceneDirector.Models;
 using SceneDirector.Services;
 
@@ -6,7 +9,7 @@ namespace SceneDirector;
 
 public partial class MainWindow : Window
 {
-    private readonly GlobalHotkeyService _hotkeys;
+    private GlobalHotkeyService? _hotkeys;
     private readonly SceneStore _sceneStore = new();
     private readonly ExternalWindowService _externalWindows = new();
     private bool _isPresentationMode;
@@ -26,20 +29,63 @@ public partial class MainWindow : Window
         _scenes.Clear();
         _scenes.AddRange(savedScenes);
         SceneList.ItemsSource = _scenes;
+        RegisterHotkeys();
+        if (_scenes.Count > 0) SceneList.SelectedIndex = 0;
+        Closed += (_, _) => _hotkeys?.Dispose();
+    }
+
+    private void RegisterHotkeys()
+    {
+        _hotkeys?.Dispose();
         _hotkeys = new GlobalHotkeyService(this);
         for (var i = 1; i <= _scenes.Count; i++)
         {
             var scene = _scenes[i - 1];
             _hotkeys.RegisterFunctionKey(i, () => Dispatcher.Invoke(() => ActivateScene(scene)));
         }
-        if (_scenes.Count > 0) SceneList.SelectedIndex = 0;
-        Closed += (_, _) => _hotkeys.Dispose();
     }
 
     private void SaveConfiguration_OnClick(object sender, RoutedEventArgs e)
     {
         _sceneStore.Save(_scenes);
         StatusText.Text = "场景配置已保存到本机用户配置目录。";
+    }
+
+    private void ExportProfile_OnClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SaveFileDialog
+        {
+            Title = "导出 SceneDirector Profile",
+            Filter = "SceneDirector Profile (*.sdp)|*.sdp|JSON 文件 (*.json)|*.json",
+            FileName = "我的展示方案.sdp"
+        };
+        if (dialog.ShowDialog() != true) return;
+        _sceneStore.ExportProfile(dialog.FileName, Path.GetFileNameWithoutExtension(dialog.FileName), _scenes);
+        StatusText.Text = $"Profile 已导出：{dialog.FileName}";
+    }
+
+    private void ImportProfile_OnClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "加载 SceneDirector Profile",
+            Filter = "SceneDirector Profile (*.sdp)|*.sdp|JSON 文件 (*.json)|*.json"
+        };
+        if (dialog.ShowDialog() != true) return;
+        try
+        {
+            _scenes.Clear();
+            _scenes.AddRange(_sceneStore.ImportProfile(dialog.FileName));
+            SceneList.ItemsSource = null;
+            SceneList.ItemsSource = _scenes;
+            RegisterHotkeys();
+            if (_scenes.Count > 0) SceneList.SelectedIndex = 0;
+            StatusText.Text = $"Profile 已加载：{dialog.FileName}";
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException)
+        {
+            MessageBox.Show(this, ex.Message, "Profile 加载失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private void StartPresentation_OnClick(object sender, RoutedEventArgs e)

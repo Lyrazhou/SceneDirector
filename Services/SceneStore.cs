@@ -36,4 +36,24 @@ public sealed class SceneStore
         Directory.CreateDirectory(directory);
         File.WriteAllText(_filePath, JsonSerializer.Serialize(scenes, Options));
     }
+
+    public void ExportProfile(string filePath, string name, IEnumerable<SceneDefinition> scenes)
+    {
+        var profile = new SceneProfile(
+            name,
+            "v261130D",
+            DateTime.Now,
+            "主屏模式",
+            "未设置",
+            scenes.ToList());
+        File.WriteAllText(filePath, JsonSerializer.Serialize(profile, Options));
+    }
+
+    public IReadOnlyList<SceneDefinition> ImportProfile(string filePath)
+    {
+        var profile = JsonSerializer.Deserialize<SceneProfile>(File.ReadAllText(filePath), Options)
+            ?? throw new InvalidDataException("Profile 文件为空或格式不正确。");
+        if (profile.Scenes is not { Count: > 0 }) throw new InvalidDataException("Profile 中没有场景。");
+        return profile.Scenes;
+    }
 }
