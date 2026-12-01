@@ -130,6 +130,10 @@ public sealed class SceneStore
             SafeBackgroundTransitionSeconds = transitionSeconds,
             BlackoutShortcut = string.IsNullOrWhiteSpace(settings.BlackoutShortcut) ? "Ctrl + Shift + B" : settings.BlackoutShortcut,
             ReturnToDirectorShortcut = string.IsNullOrWhiteSpace(settings.ReturnToDirectorShortcut) ? "Ctrl + `" : settings.ReturnToDirectorShortcut,
+            ToolboxShortcut = string.IsNullOrWhiteSpace(settings.ToolboxShortcut) ? "Ctrl + Shift + T" : settings.ToolboxShortcut,
+            SpotlightShortcut = string.IsNullOrWhiteSpace(settings.SpotlightShortcut) ? "Ctrl + Shift + L" : settings.SpotlightShortcut,
+            MarkerShortcut = string.IsNullOrWhiteSpace(settings.MarkerShortcut) ? "Ctrl + Shift + M" : settings.MarkerShortcut,
+            CaptureScreenShortcut = string.IsNullOrWhiteSpace(settings.CaptureScreenShortcut) ? "Ctrl + Shift + S" : settings.CaptureScreenShortcut,
             PresentationMonitorDeviceName = settings.PresentationMonitorDeviceName ?? string.Empty
         };
     }

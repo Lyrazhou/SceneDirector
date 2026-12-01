@@ -81,6 +81,10 @@ public partial class MainWindow : Window
         var bindings = new List<(string Shortcut, Action Handler)>();
         bindings.Add((_appSettings.BlackoutShortcut, () => Dispatcher.BeginInvoke(new Action(ToggleBlackout))));
         bindings.Add((_appSettings.ReturnToDirectorShortcut, () => Dispatcher.BeginInvoke(new Action(ReturnToDirector))));
+        bindings.Add((_appSettings.ToolboxShortcut, () => Dispatcher.BeginInvoke(new Action(ToggleToolbox))));
+        bindings.Add((_appSettings.SpotlightShortcut, () => Dispatcher.BeginInvoke(new Action(ToggleSpotlight))));
+        bindings.Add((_appSettings.MarkerShortcut, () => Dispatcher.BeginInvoke(new Action(ToggleMarker))));
+        bindings.Add((_appSettings.CaptureScreenShortcut, () => Dispatcher.BeginInvoke(new Action(CaptureScreen))));
         foreach (var scene in _scenes)
         {
             var current = scene;
@@ -197,6 +201,9 @@ public partial class MainWindow : Window
         BlackoutButton.ToolTip = $"黑场快捷键：{_appSettings.BlackoutShortcut}";
         StartPresentationButton.ToolTip = $"开始全屏演示；按 {_appSettings.ReturnToDirectorShortcut} 返回导播台";
         PresentationHint.Text = $"按 {_appSettings.ReturnToDirectorShortcut} 返回导播台";
+        PresentationSpotlightButton.ToolTip = $"聚光灯：{_appSettings.SpotlightShortcut}";
+        PresentationMarkerButton.ToolTip = $"记号笔：{_appSettings.MarkerShortcut}";
+        PresentationCaptureButton.ToolTip = $"截屏：{_appSettings.CaptureScreenShortcut}";
         PresentationBlackoutFallbackButton.ToolTip = $"快捷键 {_appSettings.BlackoutShortcut} 注册失败时的备用黑场按钮";
         PresentationReturnFallbackButton.ToolTip = $"快捷键 {_appSettings.ReturnToDirectorShortcut} 注册失败时的备用返回按钮";
         BlackoutReturnFallbackButton.ToolTip = $"快捷键 {_appSettings.ReturnToDirectorShortcut} 注册失败时，点击返回导播台";
@@ -387,11 +394,27 @@ public partial class MainWindow : Window
         if (!GlobalHotkeyService.IsValidShortcut(settings.ReturnToDirectorShortcut))
             throw new InvalidDataException($"Profile 中的返回导播台快捷键无效：{settings.ReturnToDirectorShortcut}");
 
+        var utilityShortcuts = new List<(string Shortcut, string Owner)>
+        {
+            (settings.ToolboxShortcut, "呼出工具栏"),
+            (settings.SpotlightShortcut, "聚光灯"),
+            (settings.MarkerShortcut, "记号笔"),
+            (settings.CaptureScreenShortcut, "截屏")
+        };
+        foreach (var utility in utilityShortcuts)
+            if (!GlobalHotkeyService.IsValidShortcut(utility.Shortcut))
+                throw new InvalidDataException($"Profile 中的{utility.Owner}快捷键无效：{utility.Shortcut}");
+
         var used = new List<(string Shortcut, string Owner)>
         {
             (settings.BlackoutShortcut, "黑场"),
             (settings.ReturnToDirectorShortcut, "返回导播台")
         };
+        used.AddRange(utilityShortcuts);
+        for (var i = 0; i < used.Count; i++)
+        for (var j = i + 1; j < used.Count; j++)
+            if (GlobalHotkeyService.AreEquivalent(used[i].Shortcut, used[j].Shortcut))
+                throw new InvalidDataException($"快捷键“{used[i].Shortcut}”同时绑定到“{used[i].Owner}”和“{used[j].Owner}”。");
         foreach (var scene in scenes)
         {
             if (!GlobalHotkeyService.IsValidShortcut(scene.Shortcut))
@@ -410,11 +433,14 @@ public partial class MainWindow : Window
         _isPresentationMode = true;
         _spotlightEnabled = false;
         _markerEnabled = false;
+        PresentationToolboxPopup.IsOpen = false;
         SpotlightEllipse.Visibility = Visibility.Collapsed;
         MarkerCanvas.Visibility = Visibility.Collapsed;
         MarkerCanvas.IsHitTestVisible = false;
         SpotlightButton.Content = "聚光灯";
         MarkerButton.Content = "记号笔";
+        PresentationSpotlightButton.Content = "聚光灯";
+        PresentationMarkerButton.Content = "记号笔";
         _windowedState = WindowState;
         _windowedBounds = WindowState == WindowState.Maximized ? RestoreBounds : new Rect(Left, Top, Width, Height);
         HeaderDock.Visibility = Visibility.Collapsed;
@@ -434,6 +460,8 @@ public partial class MainWindow : Window
         RootLayout.Margin = new Thickness(0);
         PresentationOverlay.Visibility = Visibility.Visible;
         WindowStyle = WindowStyle.None;
+        ResizeMode = ResizeMode.NoResize;
+        ShowInTaskbar = false;
         WindowState = WindowState.Normal;
         Topmost = true;
         Dispatcher.BeginInvoke(new Action(() =>
@@ -452,6 +480,7 @@ public partial class MainWindow : Window
         BlackoutOverlay.Visibility = Visibility.Collapsed;
         _isPresentationMode = false;
         PresentationOverlay.Visibility = Visibility.Collapsed;
+        PresentationToolboxPopup.IsOpen = false;
         _spotlightEnabled = false;
         _markerEnabled = false;
         SpotlightEllipse.Visibility = Visibility.Collapsed;
@@ -474,6 +503,8 @@ public partial class MainWindow : Window
         PreviewPanel.Padding = new Thickness(24);
         RootLayout.Margin = new Thickness(24);
         Topmost = false;
+        ShowInTaskbar = true;
+        ResizeMode = ResizeMode.CanResize;
         WindowState = WindowState.Normal;
         WindowStyle = WindowStyle.SingleBorderWindow;
         Left = _windowedBounds.Left;
@@ -498,7 +529,16 @@ public partial class MainWindow : Window
 
     private void ReturnFallback_OnClick(object sender, RoutedEventArgs e) => ReturnToDirector();
 
+    private void ToggleToolbox()
+    {
+        if (!_isPresentationMode) return;
+        PresentationToolboxPopup.IsOpen = !PresentationToolboxPopup.IsOpen;
+    }
+
     private void Spotlight_OnClick(object sender, RoutedEventArgs e)
+        => ToggleSpotlight();
+
+    private void ToggleSpotlight()
     {
         if (!_isPresentationMode)
         {
@@ -508,10 +548,14 @@ public partial class MainWindow : Window
         _spotlightEnabled = !_spotlightEnabled;
         SpotlightEllipse.Visibility = _spotlightEnabled ? Visibility.Visible : Visibility.Collapsed;
         SpotlightButton.Content = _spotlightEnabled ? "关闭聚光灯" : "聚光灯";
+        PresentationSpotlightButton.Content = SpotlightButton.Content;
         StatusText.Text = _spotlightEnabled ? "聚光灯已开启：移动鼠标定位" : "聚光灯已关闭";
     }
 
     private void Marker_OnClick(object sender, RoutedEventArgs e)
+        => ToggleMarker();
+
+    private void ToggleMarker()
     {
         if (!_isPresentationMode)
         {
@@ -522,6 +566,7 @@ public partial class MainWindow : Window
         MarkerCanvas.Visibility = _markerEnabled ? Visibility.Visible : Visibility.Collapsed;
         MarkerCanvas.IsHitTestVisible = _markerEnabled;
         MarkerButton.Content = _markerEnabled ? "关闭记号笔" : "记号笔";
+        PresentationMarkerButton.Content = MarkerButton.Content;
         StatusText.Text = _markerEnabled ? "记号笔已开启：拖动鼠标绘制；再次点击关闭" : "记号笔已关闭";
     }
 
@@ -534,6 +579,9 @@ public partial class MainWindow : Window
     }
 
     private void CaptureScreen_OnClick(object sender, RoutedEventArgs e)
+        => CaptureScreen();
+
+    private void CaptureScreen()
     {
         try
         {
