@@ -520,7 +520,7 @@ public partial class MainWindow : Window
         StatusText.Text = _markerEnabled ? "记号笔已开启：拖动鼠标绘制；再次点击关闭" : "记号笔已关闭";
     }
 
-    private void PresentationOverlay_OnMouseMove(object sender, MouseEventArgs e)
+    private void PresentationOverlay_OnMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
         if (!_spotlightEnabled) return;
         var point = e.GetPosition(PresentationOverlay);
