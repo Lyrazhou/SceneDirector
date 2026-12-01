@@ -129,7 +129,8 @@ public sealed class SceneStore
             SafeBackgroundPath = settings.SafeBackgroundPath ?? string.Empty,
             SafeBackgroundTransitionSeconds = transitionSeconds,
             BlackoutShortcut = string.IsNullOrWhiteSpace(settings.BlackoutShortcut) ? "Ctrl + Shift + B" : settings.BlackoutShortcut,
-            ReturnToDirectorShortcut = string.IsNullOrWhiteSpace(settings.ReturnToDirectorShortcut) ? "Ctrl + `" : settings.ReturnToDirectorShortcut
+            ReturnToDirectorShortcut = string.IsNullOrWhiteSpace(settings.ReturnToDirectorShortcut) ? "Ctrl + `" : settings.ReturnToDirectorShortcut,
+            PresentationMonitorDeviceName = settings.PresentationMonitorDeviceName ?? string.Empty
         };
     }
 

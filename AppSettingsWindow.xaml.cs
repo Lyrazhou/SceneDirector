@@ -18,6 +18,11 @@ public partial class AppSettingsWindow : Window
         BlackoutShortcutBox.Text = settings.BlackoutShortcut;
         ReturnShortcutBox.Text = settings.ReturnToDirectorShortcut;
         TransitionSlider.Value = Math.Clamp(settings.SafeBackgroundTransitionSeconds, 0, 30);
+        var displays = FullscreenWindowService.ListDisplays();
+        DisplayList.ItemsSource = displays;
+        DisplayList.SelectedItem = displays.FirstOrDefault(display =>
+            string.Equals(display.DeviceName, settings.PresentationMonitorDeviceName, StringComparison.OrdinalIgnoreCase))
+            ?? displays.FirstOrDefault(display => display.IsPrimary);
     }
 
     private void TransitionSlider_OnValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -55,7 +60,8 @@ public partial class AppSettingsWindow : Window
             SafeBackgroundPath = _originalSettings.SafeBackgroundPath,
             SafeBackgroundTransitionSeconds = Math.Round(TransitionSlider.Value, 1),
             BlackoutShortcut = blackout,
-            ReturnToDirectorShortcut = returnShortcut
+            ReturnToDirectorShortcut = returnShortcut,
+            PresentationMonitorDeviceName = (DisplayList.SelectedItem as DisplayInfo)?.DeviceName ?? string.Empty
         };
         DialogResult = true;
     }

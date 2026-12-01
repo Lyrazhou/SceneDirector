@@ -424,7 +424,7 @@ public partial class MainWindow : Window
         Topmost = true;
         Dispatcher.BeginInvoke(new Action(() =>
         {
-            FullscreenWindowService.CoverCurrentMonitor(this);
+            FullscreenWindowService.CoverMonitor(this, _appSettings.PresentationMonitorDeviceName);
             PresentationOverlay.Focus();
         }));
         StatusText.Text = $"全屏演示中 · 按 {_appSettings.ReturnToDirectorShortcut} 返回导播台";
@@ -646,7 +646,7 @@ public partial class MainWindow : Window
             _activeAudioScene = scene;
             StatusText.Text = $"音频播放中：{path}";
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or UriFormatException or ArgumentException or VlcException)
+        catch (Exception ex)
         {
             StatusText.Text = $"媒体文件打开失败：{ex.Message}";
         }
@@ -701,7 +701,7 @@ public partial class MainWindow : Window
             SafeBackgroundText.Visibility = Visibility.Collapsed;
             StatusText.Text = $"视频播放中：{scene.Source}";
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or UriFormatException or ArgumentException or VlcException)
+        catch (Exception ex)
         {
             StatusText.Text = $"视频文件打开失败：{ex.Message}";
         }
@@ -742,7 +742,7 @@ public partial class MainWindow : Window
         {
             playback.Player.Stop();
         }
-        catch (VlcException) { }
+        catch (Exception) { }
         playback.View.MediaPlayer = null;
         VideoPlayerHost.Children.Remove(playback.View);
         playback.Player.Dispose();
@@ -760,7 +760,7 @@ public partial class MainWindow : Window
                 _audioPlayer.Dispose();
             }
         }
-        catch (VlcException) { }
+        catch (Exception) { }
         _audioPlayer = null;
         _activeAudioScene = null;
     }
