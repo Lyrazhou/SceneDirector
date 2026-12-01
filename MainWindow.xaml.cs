@@ -567,7 +567,8 @@ public partial class MainWindow : Window
         {
             case SceneSourceKind.ExternalWindow:
                 if (_isPresentationMode) Topmost = false;
-                var activated = _externalWindows.TryActivate(scene.Source, scene.ExternalWindowProcessName);
+                var activated = _externalWindows.TryActivate(scene.Source, scene.ExternalWindowProcessName,
+                    _appSettings.PresentationMonitorDeviceName);
                 if (!activated && _isPresentationMode) Topmost = true;
                 StatusText.Text = activated
                     ? $"已激活外部窗口：{scene.Source} · {scene.Shortcut}"

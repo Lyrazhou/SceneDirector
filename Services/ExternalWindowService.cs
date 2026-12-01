@@ -7,19 +7,17 @@ namespace SceneDirector.Services;
 public sealed class ExternalWindowService
 {
     private const int SwRestore = 9;
+    private const int SwMaximize = 3;
     private const int GwOwner = 4;
     private const int GwlExStyle = -20;
+    private const uint SwpNoZOrder = 0x0004;
+    private const uint SwpShowWindow = 0x0040;
     private const long WsExToolWindow = 0x00000080L;
     private const long WsExAppWindow = 0x00040000L;
     private const int DwmaCloaked = 14;
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
-    /// <summary>
-    /// Lists visible, titled top-level windows that are likely to appear on the taskbar.
-    /// Results are collected on the calling thread; callers may invoke this method from
-    /// a worker thread and marshal the results to a UI dispatcher as needed.
-    /// </summary>
     public IReadOnlyList<VisibleWindowInfo> ListVisibleWindows()
     {
         var windows = new List<VisibleWindowInfo>();
@@ -28,45 +26,31 @@ public sealed class ExternalWindowService
             try
             {
                 if (!IsWindowVisible(hWnd) || IsCloaked(hWnd)) return true;
-
                 var title = GetWindowTitle(hWnd);
                 if (string.IsNullOrWhiteSpace(title)) return true;
-
                 var extendedStyle = GetWindowLongPtr(hWnd, GwlExStyle).ToInt64();
                 if ((extendedStyle & WsExToolWindow) != 0) return true;
-
-                // Taskbar-like filtering: an unowned top-level window is eligible;
-                // an owned window must explicitly opt into app-window behavior.
                 var owner = GetWindow(hWnd, GwOwner);
                 if (owner != IntPtr.Zero && (extendedStyle & WsExAppWindow) == 0) return true;
-
                 GetWindowThreadProcessId(hWnd, out var processId);
                 if (processId == unchecked((uint)Environment.ProcessId)) return true;
-                var processName = GetProcessName(processId);
-                windows.Add(new VisibleWindowInfo(title, processName, processId, hWnd));
+                windows.Add(new VisibleWindowInfo(title, GetProcessName(processId), processId, hWnd));
             }
             catch
             {
                 // Window state and owning processes can change while enumerating.
-                // A single stale/unsupported window must not fail the whole scan.
             }
-
             return true;
         }, IntPtr.Zero);
-
         return windows;
     }
 
-    /// <summary>
-    /// Activates the first visible window whose title contains the supplied text.
-    /// </summary>
-    public bool TryActivate(string titleOrKeyword) => TryActivate(titleOrKeyword, null);
+    public bool TryActivate(string titleOrKeyword) => TryActivate(titleOrKeyword, null, null);
 
-    /// <summary>
-    /// Prefers a title match belonging to processName (with or without .exe).
-    /// If no such process/title match is available, falls back to title-only matching.
-    /// </summary>
-    public bool TryActivate(string titleOrKeyword, string? processName)
+    public bool TryActivate(string titleOrKeyword, string? processName) =>
+        TryActivate(titleOrKeyword, processName, null);
+
+    public bool TryActivate(string titleOrKeyword, string? processName, string? displayDeviceName)
     {
         if (string.IsNullOrWhiteSpace(titleOrKeyword)) return false;
 
@@ -80,16 +64,16 @@ public sealed class ExternalWindowService
             match = processMatches.FirstOrDefault(window => window.Title.Contains(titleOrKeyword, StringComparison.OrdinalIgnoreCase));
             if (match is null && processMatches.Count == 1) match = processMatches[0];
         }
-
         match ??= windows.FirstOrDefault(window =>
             window.Title.Contains(titleOrKeyword, StringComparison.OrdinalIgnoreCase));
-
         if (match is null) return false;
 
         try
         {
             if (!IsWindow(match.Handle) || !IsWindowVisible(match.Handle)) return false;
             ShowWindow(match.Handle, SwRestore);
+            MoveToDisplay(match.Handle, displayDeviceName);
+            ShowWindow(match.Handle, SwMaximize);
             return SetForegroundWindow(match.Handle);
         }
         catch
@@ -99,28 +83,31 @@ public sealed class ExternalWindowService
         }
     }
 
+    private static void MoveToDisplay(IntPtr hWnd, string? deviceName)
+    {
+        if (string.IsNullOrWhiteSpace(deviceName)) return;
+        var display = FullscreenWindowService.ListDisplays().FirstOrDefault(item =>
+            string.Equals(item.DeviceName, deviceName, StringComparison.OrdinalIgnoreCase));
+        if (display is null) return;
+        SetWindowPos(hWnd, IntPtr.Zero, display.Left, display.Top, display.Width, display.Height,
+            SwpNoZOrder | SwpShowWindow);
+    }
+
     private static string NormalizeProcessName(string processName)
     {
         var trimmed = processName.Trim();
-        return trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-            ? trimmed[..^4]
-            : trimmed;
+        return trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? trimmed[..^4] : trimmed;
     }
 
     private static string GetProcessName(uint processId)
     {
         if (processId == 0) return string.Empty;
-
         try
         {
             using var process = Process.GetProcessById(unchecked((int)processId));
             return process.ProcessName;
         }
-        catch
-        {
-            // Process may have exited or access may be denied.
-            return string.Empty;
-        }
+        catch { return string.Empty; }
     }
 
     private static string GetWindowTitle(IntPtr hWnd)
@@ -136,14 +123,9 @@ public sealed class ExternalWindowService
     {
         try
         {
-            return DwmGetWindowAttribute(hWnd, DwmaCloaked, out int cloaked, Marshal.SizeOf<int>()) == 0
-                && cloaked != 0;
+            return DwmGetWindowAttribute(hWnd, DwmaCloaked, out int cloaked, Marshal.SizeOf<int>()) == 0 && cloaked != 0;
         }
-        catch
-        {
-            // DWM may be unavailable; the other visibility checks still apply.
-            return false;
-        }
+        catch { return false; }
     }
 
     [DllImport("user32.dll", SetLastError = true)]
@@ -180,6 +162,10 @@ public sealed class ExternalWindowService
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
 
     [DllImport("dwmapi.dll", SetLastError = true)]
     private static extern int DwmGetWindowAttribute(IntPtr hWnd, int attribute, out int value, int valueSize);
