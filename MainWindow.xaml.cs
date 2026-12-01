@@ -11,6 +11,9 @@ using SceneDirector.Models;
 using SceneDirector.Services;
 using MessageBox = System.Windows.MessageBox;
 using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
+using SaveFileDialog = Microsoft.Win32.SaveFileDialog;
+using WpfHorizontalAlignment = System.Windows.HorizontalAlignment;
+using WpfVerticalAlignment = System.Windows.VerticalAlignment;
 
 namespace SceneDirector;
 
@@ -750,8 +753,8 @@ public partial class MainWindow : Window
                 var view = new VideoView
                 {
                     Visibility = Visibility.Collapsed,
-                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                    VerticalContentAlignment = VerticalAlignment.Stretch
+                    HorizontalContentAlignment = WpfHorizontalAlignment.Stretch,
+                    VerticalContentAlignment = WpfVerticalAlignment.Stretch
                 };
                 view.MediaPlayer = player;
                 player.EncounteredError += (_, _) => Dispatcher.BeginInvoke(new Action(() =>
