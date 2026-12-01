@@ -1,6 +1,7 @@
 using System.Windows;
 using SceneDirector.Models;
 using SceneDirector.Services;
+using MessageBox = System.Windows.MessageBox;
 
 namespace SceneDirector;
 

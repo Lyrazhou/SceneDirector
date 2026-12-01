@@ -9,6 +9,8 @@ using LibVLCSharp.WPF;
 using Microsoft.Win32;
 using SceneDirector.Models;
 using SceneDirector.Services;
+using MessageBox = System.Windows.MessageBox;
+using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
 
 namespace SceneDirector;
 
