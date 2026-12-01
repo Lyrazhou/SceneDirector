@@ -30,6 +30,8 @@ public partial class MainWindow : Window
     private IReadOnlyList<string> _hotkeyRegistrationFailures = Array.Empty<string>();
     private bool _isPresentationMode;
     private bool _isBlackout;
+    private bool _spotlightEnabled;
+    private bool _markerEnabled;
     private Rect _windowedBounds;
     private WindowState _windowedState;
     private readonly List<SceneDefinition> _scenes =
@@ -401,6 +403,13 @@ public partial class MainWindow : Window
     private void StartPresentation_OnClick(object sender, RoutedEventArgs e)
     {
         _isPresentationMode = true;
+        _spotlightEnabled = false;
+        _markerEnabled = false;
+        SpotlightEllipse.Visibility = Visibility.Collapsed;
+        MarkerCanvas.Visibility = Visibility.Collapsed;
+        MarkerCanvas.IsHitTestVisible = false;
+        SpotlightButton.Content = "聚光灯";
+        MarkerButton.Content = "记号笔";
         _windowedState = WindowState;
         _windowedBounds = WindowState == WindowState.Maximized ? RestoreBounds : new Rect(Left, Top, Width, Height);
         HeaderDock.Visibility = Visibility.Collapsed;
@@ -438,6 +447,12 @@ public partial class MainWindow : Window
         BlackoutOverlay.Visibility = Visibility.Collapsed;
         _isPresentationMode = false;
         PresentationOverlay.Visibility = Visibility.Collapsed;
+        _spotlightEnabled = false;
+        _markerEnabled = false;
+        SpotlightEllipse.Visibility = Visibility.Collapsed;
+        MarkerCanvas.Visibility = Visibility.Collapsed;
+        MarkerCanvas.IsHitTestVisible = false;
+        MarkerCanvas.Strokes.Clear();
         HeaderDock.Visibility = Visibility.Visible;
         SceneSidebar.Visibility = Visibility.Visible;
         FooterStatus.Visibility = Visibility.Visible;
@@ -477,6 +492,64 @@ public partial class MainWindow : Window
     private void Blackout_OnClick(object sender, RoutedEventArgs e) => ToggleBlackout();
 
     private void ReturnFallback_OnClick(object sender, RoutedEventArgs e) => ReturnToDirector();
+
+    private void Spotlight_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (!_isPresentationMode)
+        {
+            StatusText.Text = "请先点击“全屏开始”，再使用聚光灯工具。";
+            return;
+        }
+        _spotlightEnabled = !_spotlightEnabled;
+        SpotlightEllipse.Visibility = _spotlightEnabled ? Visibility.Visible : Visibility.Collapsed;
+        SpotlightButton.Content = _spotlightEnabled ? "关闭聚光灯" : "聚光灯";
+        StatusText.Text = _spotlightEnabled ? "聚光灯已开启：移动鼠标定位" : "聚光灯已关闭";
+    }
+
+    private void Marker_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (!_isPresentationMode)
+        {
+            StatusText.Text = "请先点击“全屏开始”，再使用记号笔工具。";
+            return;
+        }
+        _markerEnabled = !_markerEnabled;
+        MarkerCanvas.Visibility = _markerEnabled ? Visibility.Visible : Visibility.Collapsed;
+        MarkerCanvas.IsHitTestVisible = _markerEnabled;
+        MarkerButton.Content = _markerEnabled ? "关闭记号笔" : "记号笔";
+        StatusText.Text = _markerEnabled ? "记号笔已开启：拖动鼠标绘制；再次点击关闭" : "记号笔已关闭";
+    }
+
+    private void PresentationOverlay_OnMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_spotlightEnabled) return;
+        var point = e.GetPosition(PresentationOverlay);
+        Canvas.SetLeft(SpotlightEllipse, point.X - SpotlightEllipse.Width / 2);
+        Canvas.SetTop(SpotlightEllipse, point.Y - SpotlightEllipse.Height / 2);
+    }
+
+    private void CaptureScreen_OnClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var displays = FullscreenWindowService.ListDisplays();
+            var display = displays.FirstOrDefault(item => string.Equals(item.DeviceName,
+                _appSettings.PresentationMonitorDeviceName, StringComparison.OrdinalIgnoreCase))
+                ?? displays.FirstOrDefault(item => item.IsPrimary);
+            if (display is null)
+            {
+                StatusText.Text = "没有检测到可截图的显示器。";
+                return;
+            }
+            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "SceneDirector");
+            var file = ScreenCaptureService.Capture(display, folder);
+            StatusText.Text = $"截图已保存：{file}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            StatusText.Text = $"截图失败：{ex.Message}";
+        }
+    }
 
     private void ToggleBlackout()
     {
