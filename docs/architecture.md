@@ -5,12 +5,12 @@
 - UI：WPF / .NET 8
 - 配置存储：SQLite（后续加入）
 - 网页：WebView2
-- 音视频：Windows Media Foundation 或稳定的本地媒体组件（后续评估）
+- 音视频：LibVLCSharp.WPF + VideoLAN.LibVLC.Windows
 - 截屏录屏：Windows Graphics Capture（后续加入）
 - 窗口管理：Win32 user32 API
 - 构建：GitHub Actions `windows-latest`
 
-阶段二已加入本地音视频与 URL 展示基础：视频使用 WPF `MediaElement`，音频使用独立隐藏的 `MediaElement` 通道，网页使用 `Microsoft.Web.WebView2.Wpf`。外部媒体仍由场景源路径或 URL 引用，后续设置界面负责提供文件选择和 URL 编辑。
+阶段二已加入本地音视频与 URL 展示基础：视频使用 LibVLCSharp `VideoView`，音频使用无界面的 `MediaPlayer` 通道，并随应用发布 Windows 原生 VLC 运行库，不再依赖目标电脑是否安装完整的 Windows Media 播放组件。播放失败通过 LibVLC 的 `EncounteredError` 事件反馈到状态栏；网页使用 `Microsoft.Web.WebView2.Wpf`。外部媒体仍由场景源路径或 URL 引用，媒体文件不复制进 Profile。
 
 阶段二/三交界版本加入可配置保底图转场时长（0.1 秒精度）、应用级黑场与返回快捷键、视频场景级续播播放器缓存及隐藏时音频 BUS 控制。续播视频隐藏时仍推进媒体进度；BUS 关闭时将其音量门控为 0，显示时恢复场景音量。Profile 序列化完整 AppSettings 与 SceneDefinition，并兼容仅含旧 SafeBackground 字段的历史文件。
 

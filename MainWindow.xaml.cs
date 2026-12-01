@@ -4,6 +4,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
+using LibVLCSharp.Shared;
+using LibVLCSharp.WPF;
 using Microsoft.Win32;
 using SceneDirector.Models;
 using SceneDirector.Services;
@@ -15,12 +17,14 @@ public partial class MainWindow : Window
     private readonly GlobalHotkeyService _hotkeys;
     private readonly SceneStore _sceneStore = new();
     private readonly ExternalWindowService _externalWindows = new();
+    private readonly LibVLC _libVlc;
     private AppSettings _appSettings = new();
     private SceneDefinition? _activeAudioScene;
+    private MediaPlayer? _audioPlayer;
     private SceneDefinition? _activeVisualScene;
     private SceneDefinition? _currentScene;
     private SceneDefinition? _sceneHiddenForTransition;
-    private readonly Dictionary<string, MediaElement> _videoPlayers = [];
+    private readonly Dictionary<string, VideoPlayback> _videoPlayers = [];
     private int _activationSequence;
     private int _visualSequence;
     private IReadOnlyList<string> _hotkeyRegistrationFailures = Array.Empty<string>();
@@ -37,9 +41,16 @@ public partial class MainWindow : Window
         new("video", "视频片段", "Ctrl + Shift + F5", SceneSourceKind.LocalMedia, "video.mp4", "播放本地视频内容")
     ];
 
+    private sealed class VideoPlayback(MediaPlayer player, VideoView view)
+    {
+        public MediaPlayer Player { get; } = player;
+        public VideoView View { get; } = view;
+    }
+
     public MainWindow()
     {
         InitializeComponent();
+        _libVlc = new LibVLC("--no-video-title-show", "--quiet");
         var savedScenes = _sceneStore.LoadOrCreate(_scenes);
         _scenes.Clear();
         _scenes.AddRange(savedScenes);
@@ -50,7 +61,12 @@ public partial class MainWindow : Window
         _hotkeys = new GlobalHotkeyService(this);
         if (_scenes.Count > 0) SceneList.SelectedIndex = 0;
         RegisterHotkeys();
-        Closed += (_, _) => _hotkeys.Dispose();
+        Closed += (_, _) =>
+        {
+            StopAllInternalMedia();
+            _hotkeys.Dispose();
+            _libVlc.Dispose();
+        };
     }
 
     private void RegisterHotkeys()
@@ -600,7 +616,7 @@ public partial class MainWindow : Window
     {
         if (_activeAudioScene?.Id == scene.Id)
         {
-            AudioPlayer.Volume = Math.Clamp(scene.Volume, 0, 1);
+            if (_audioPlayer is not null) _audioPlayer.Volume = ToVlcVolume(scene.Volume);
             _activeAudioScene = scene;
             StatusText.Text = $"后台播放音频：{scene.Source}";
             return;
@@ -616,13 +632,21 @@ public partial class MainWindow : Window
             }
 
             StopAudioPlayer();
-            AudioPlayer.Source = new Uri(path, UriKind.Absolute);
-            AudioPlayer.Volume = Math.Clamp(scene.Volume, 0, 1);
-            AudioPlayer.Play();
+            _audioPlayer = new MediaPlayer(_libVlc)
+            {
+                Volume = ToVlcVolume(scene.Volume)
+            };
+            _audioPlayer.EncounteredError += AudioPlayer_OnEncounteredError;
+            if (!_audioPlayer.Play(new Media(_libVlc, path, FromType.FromPath)))
+            {
+                StatusText.Text = $"音频无法开始播放：{path}";
+                StopAudioPlayer();
+                return;
+            }
             _activeAudioScene = scene;
-            StatusText.Text = $"后台播放音频：{path}";
+            StatusText.Text = $"音频播放中：{path}";
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or UriFormatException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or UriFormatException or ArgumentException or VlcException)
         {
             StatusText.Text = $"媒体文件打开失败：{ex.Message}";
         }
@@ -632,10 +656,10 @@ public partial class MainWindow : Window
     {
         try
         {
-            MediaElement player;
+            VideoPlayback playback;
             if (_videoPlayers.TryGetValue(scene.Id, out var cachedPlayer))
             {
-                player = cachedPlayer;
+                playback = cachedPlayer;
             }
             else
             {
@@ -646,29 +670,50 @@ public partial class MainWindow : Window
                     return;
                 }
 
-                player = new MediaElement
+                var player = new MediaPlayer(_libVlc);
+                var view = new VideoView
                 {
-                    LoadedBehavior = MediaState.Manual,
-                    UnloadedBehavior = MediaState.Manual,
-                    Stretch = System.Windows.Media.Stretch.Uniform,
-                    Visibility = Visibility.Collapsed
+                    Visibility = Visibility.Collapsed,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    VerticalContentAlignment = VerticalAlignment.Stretch
                 };
-                _videoPlayers[scene.Id] = player;
-                VideoPlayerHost.Children.Add(player);
-                player.Source = new Uri(path, UriKind.Absolute);
+                view.MediaPlayer = player;
+                player.EncounteredError += (_, _) => Dispatcher.BeginInvoke(new Action(() =>
+                    ReportMediaFailure("视频", path)));
+                playback = new VideoPlayback(player, view);
+                if (!player.Play(new Media(_libVlc, path, FromType.FromPath)))
+                {
+                    ReportMediaFailure("视频", path);
+                    player.Dispose();
+                    return;
+                }
+                _videoPlayers[scene.Id] = playback;
+                VideoPlayerHost.Children.Add(view);
             }
 
-            player.Volume = Math.Clamp(scene.Volume, 0, 1);
-            player.Visibility = Visibility.Visible;
-            player.Play();
+            playback.Player.Volume = ToVlcVolume(scene.Volume);
+            playback.View.Visibility = Visibility.Visible;
+            if (!playback.Player.IsPlaying && !playback.Player.Play())
+            {
+                ReportMediaFailure("视频", scene.Source);
+                return;
+            }
             SafeBackgroundText.Visibility = Visibility.Collapsed;
-            StatusText.Text = $"播放视频：{scene.Source}";
+            StatusText.Text = $"视频播放中：{scene.Source}";
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or UriFormatException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or UriFormatException or ArgumentException or VlcException)
         {
             StatusText.Text = $"视频文件打开失败：{ex.Message}";
         }
     }
+
+    private void AudioPlayer_OnEncounteredError(object? sender, EventArgs e) =>
+        Dispatcher.BeginInvoke(new Action(() => ReportMediaFailure("音频", _activeAudioScene?.Source ?? "未知文件")));
+
+    private void ReportMediaFailure(string mediaType, string source) =>
+        StatusText.Text = $"{mediaType}解码或播放失败：{source}；请检查文件编码、音频输出设备或 VLC 运行库。";
+
+    private static int ToVlcVolume(double volume) => (int)Math.Round(Math.Clamp(volume, 0, 1) * 100);
 
     private void DeactivateVisual(SceneDefinition? scene)
     {
@@ -676,9 +721,9 @@ public partial class MainWindow : Window
 
         if (IsVideoScene(scene) && _videoPlayers.TryGetValue(scene.Id, out var player))
         {
-            player.Visibility = Visibility.Collapsed;
+            player.View.Visibility = Visibility.Collapsed;
             if (scene.ContinueVideoOnSceneSwitch)
-                player.Volume = scene.VideoAudioToBus ? Math.Clamp(scene.Volume, 0, 1) : 0;
+                player.Player.Volume = scene.VideoAudioToBus ? ToVlcVolume(scene.Volume) : 0;
             else
                 StopAndRemoveVideo(scene.Id, player);
         }
@@ -691,15 +736,16 @@ public partial class MainWindow : Window
         UpdateBackgroundVisibility();
     }
 
-    private void StopAndRemoveVideo(string sceneId, MediaElement player)
+    private void StopAndRemoveVideo(string sceneId, VideoPlayback playback)
     {
         try
         {
-            player.Stop();
-            player.Source = null;
+            playback.Player.Stop();
         }
-        catch (InvalidOperationException) { }
-        VideoPlayerHost.Children.Remove(player);
+        catch (VlcException) { }
+        playback.View.MediaPlayer = null;
+        VideoPlayerHost.Children.Remove(playback.View);
+        playback.Player.Dispose();
         _videoPlayers.Remove(sceneId);
     }
 
@@ -707,10 +753,15 @@ public partial class MainWindow : Window
     {
         try
         {
-            AudioPlayer.Stop();
-            AudioPlayer.Source = null;
+            if (_audioPlayer is not null)
+            {
+                _audioPlayer.Stop();
+                _audioPlayer.EncounteredError -= AudioPlayer_OnEncounteredError;
+                _audioPlayer.Dispose();
+            }
         }
-        catch (InvalidOperationException) { }
+        catch (VlcException) { }
+        _audioPlayer = null;
         _activeAudioScene = null;
     }
 
