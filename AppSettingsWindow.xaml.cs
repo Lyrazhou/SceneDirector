@@ -1,4 +1,6 @@
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using SceneDirector.Models;
 using SceneDirector.Services;
 using MessageBox = System.Windows.MessageBox;
@@ -34,6 +36,44 @@ public partial class AppSettingsWindow : Window
     {
         if (TransitionValueText is not null)
             TransitionValueText.Text = $"{Math.Round(e.NewValue, 1):F1} 秒";
+    }
+
+    private void ShortcutBox_OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is not TextBox box) return;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key is Key.Back or Key.Delete)
+        {
+            box.Clear();
+            return;
+        }
+        if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or
+            Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin)
+            return;
+
+        var modifiers = Keyboard.Modifiers;
+        if ((modifiers & (ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Windows | ModifierKeys.Shift)) == ModifierKeys.None)
+            return;
+        var keyName = FormatKey(key);
+        if (keyName is null) return;
+        var parts = new List<string>();
+        if ((modifiers & ModifierKeys.Control) != 0) parts.Add("Ctrl");
+        if ((modifiers & ModifierKeys.Alt) != 0) parts.Add("Alt");
+        if ((modifiers & ModifierKeys.Shift) != 0) parts.Add("Shift");
+        if ((modifiers & ModifierKeys.Windows) != 0) parts.Add("Win");
+        parts.Add(keyName);
+        box.Text = string.Join(" + ", parts);
+        box.CaretIndex = box.Text.Length;
+    }
+
+    private static string? FormatKey(Key key)
+    {
+        if (key is >= Key.A and <= Key.Z) return key.ToString();
+        if (key is >= Key.D0 and <= Key.D9) return key.ToString()[1..];
+        if (key is >= Key.F1 and <= Key.F12) return key.ToString();
+        if (key == Key.Oem3) return "`";
+        return null;
     }
 
     private void SaveButton_OnClick(object sender, RoutedEventArgs e)

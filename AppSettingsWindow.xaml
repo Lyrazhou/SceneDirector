@@ -14,18 +14,18 @@
         <TextBlock Grid.Row="0" Grid.ColumnSpan="2" Text="演示与转场设置" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,20"/>
 
         <TextBlock Grid.Row="1" Text="黑场快捷键" VerticalAlignment="Center" Margin="0,0,16,14"/>
-        <TextBox x:Name="BlackoutShortcutBox" Grid.Row="1" Grid.Column="1" Padding="8" Margin="0,0,0,14" ToolTip="例如 Ctrl + Shift + B"/>
+        <TextBox x:Name="BlackoutShortcutBox" Grid.Row="1" Grid.Column="1" Padding="8" Margin="0,0,0,14" IsReadOnly="True" PreviewKeyDown="ShortcutBox_OnPreviewKeyDown" ToolTip="点击后直接按下组合键，例如 Ctrl + Shift + B"/>
         <TextBlock Grid.Row="2" Text="返回导播台快捷键" VerticalAlignment="Center" Margin="0,0,16,14"/>
-        <TextBox x:Name="ReturnShortcutBox" Grid.Row="2" Grid.Column="1" Padding="8" Margin="0,0,0,14" ToolTip="默认 Ctrl + `，用于退出全屏演示"/>
+        <TextBox x:Name="ReturnShortcutBox" Grid.Row="2" Grid.Column="1" Padding="8" Margin="0,0,0,14" IsReadOnly="True" PreviewKeyDown="ShortcutBox_OnPreviewKeyDown" ToolTip="点击后直接按下组合键，例如 Ctrl + `"/>
 
         <TextBlock Grid.Row="3" Text="呼出工具栏快捷键" VerticalAlignment="Center" Margin="0,0,16,14"/>
-        <TextBox x:Name="ToolboxShortcutBox" Grid.Row="3" Grid.Column="1" Padding="8" Margin="0,0,0,14" ToolTip="默认 Ctrl + Shift + T"/>
+        <TextBox x:Name="ToolboxShortcutBox" Grid.Row="3" Grid.Column="1" Padding="8" Margin="0,0,0,14" IsReadOnly="True" PreviewKeyDown="ShortcutBox_OnPreviewKeyDown" ToolTip="点击后直接按下组合键，例如 Ctrl + Shift + T"/>
         <TextBlock Grid.Row="4" Text="聚光灯快捷键" VerticalAlignment="Center" Margin="0,0,16,14"/>
-        <TextBox x:Name="SpotlightShortcutBox" Grid.Row="4" Grid.Column="1" Padding="8" Margin="0,0,0,14" ToolTip="默认 Ctrl + Shift + L"/>
+        <TextBox x:Name="SpotlightShortcutBox" Grid.Row="4" Grid.Column="1" Padding="8" Margin="0,0,0,14" IsReadOnly="True" PreviewKeyDown="ShortcutBox_OnPreviewKeyDown" ToolTip="点击后直接按下组合键，例如 Ctrl + Shift + L"/>
         <TextBlock Grid.Row="5" Text="记号笔快捷键" VerticalAlignment="Center" Margin="0,0,16,14"/>
-        <TextBox x:Name="MarkerShortcutBox" Grid.Row="5" Grid.Column="1" Padding="8" Margin="0,0,0,14" ToolTip="默认 Ctrl + Shift + M"/>
+        <TextBox x:Name="MarkerShortcutBox" Grid.Row="5" Grid.Column="1" Padding="8" Margin="0,0,0,14" IsReadOnly="True" PreviewKeyDown="ShortcutBox_OnPreviewKeyDown" ToolTip="点击后直接按下组合键，例如 Ctrl + Shift + M"/>
         <TextBlock Grid.Row="6" Text="截屏快捷键" VerticalAlignment="Center" Margin="0,0,16,14"/>
-        <TextBox x:Name="CaptureScreenShortcutBox" Grid.Row="6" Grid.Column="1" Padding="8" Margin="0,0,0,14" ToolTip="默认 Ctrl + Shift + S"/>
+        <TextBox x:Name="CaptureScreenShortcutBox" Grid.Row="6" Grid.Column="1" Padding="8" Margin="0,0,0,14" IsReadOnly="True" PreviewKeyDown="ShortcutBox_OnPreviewKeyDown" ToolTip="点击后直接按下组合键，例如 Ctrl + Shift + S"/>
 
         <TextBlock Grid.Row="7" Text="保底图转场时长" VerticalAlignment="Center" Margin="0,0,16,14"/>
         <Grid Grid.Row="7" Grid.Column="1" Margin="0,0,0,14">
@@ -40,7 +40,7 @@
 
         <TextBlock Grid.Row="9" Grid.ColumnSpan="2" TextWrapping="Wrap" Foreground="#9AAABD" VerticalAlignment="Top" Margin="0,4,0,0">
             <Run Text="转场时长为 0.0 秒时直接切换；续播视频的切场始终硬切。"/><LineBreak/>
-            <Run Text="快捷键须包含 Ctrl、Alt、Shift 或 Windows 修饰键；若被系统或其他程序占用，启动时会提示。"/><LineBreak/>
+            <Run Text="快捷键必须包含 Ctrl、Alt 或 Windows 修饰键；点击输入框后直接按下组合键。若被系统或其他程序占用，保存时会提示。"/><LineBreak/>
             <Run Text="全屏开始时输出到所选屏幕；找不到已保存的屏幕时自动回退到当前屏幕。"/>
         </TextBlock>
 

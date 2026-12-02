@@ -50,7 +50,8 @@ public sealed class GlobalHotkeyService : IDisposable
     {
         if (!TryParse(shortcut, out _, out _)) return false;
         var key = shortcut.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)[^1];
-        return !key.Equals("esc", StringComparison.OrdinalIgnoreCase) &&
+        return (modifiers & (ModControl | ModAlt | ModWin)) != 0 &&
+               !key.Equals("esc", StringComparison.OrdinalIgnoreCase) &&
                !key.Equals("escape", StringComparison.OrdinalIgnoreCase);
     }
 

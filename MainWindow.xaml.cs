@@ -39,8 +39,6 @@ public partial class MainWindow : Window
     private bool _markerEnabled;
     private PresentationWindow? _presentationWindow;
     private bool _isReturningFromPresentation;
-    private Rect _windowedBounds;
-    private WindowState _windowedState;
     private readonly List<SceneDefinition> _scenes =
     [
         new("ppt-a", "PPT-A", "Ctrl + Shift + F1", SceneSourceKind.ExternalWindow, "PowerPoint 窗口", "切换到已打开的 PPT-A"),
@@ -107,9 +105,21 @@ public partial class MainWindow : Window
     {
         var dialog = new AppSettingsWindow(_appSettings, _scenes.Select(scene => scene.Shortcut).ToList()) { Owner = this };
         if (dialog.ShowDialog() != true || dialog.Result is not AppSettings settings) return;
+        var previousSettings = _appSettings;
         _appSettings = settings;
         UpdateShortcutTooltips();
         RegisterHotkeys();
+        if (_hotkeyRegistrationFailures.Count > 0)
+        {
+            var failed = string.Join("、", _hotkeyRegistrationFailures);
+            MessageBox.Show(this,
+                $"以下快捷键无法注册，可能已被 Windows 或其他程序占用：\n{failed}\n\n本次设置不会保存，请返回设置窗口更换快捷键。",
+                "快捷键冲突", MessageBoxButton.OK, MessageBoxImage.Warning);
+            _appSettings = previousSettings;
+            UpdateShortcutTooltips();
+            RegisterHotkeys();
+            return;
+        }
         SaveConfiguration();
     }
 
