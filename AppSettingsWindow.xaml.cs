@@ -38,7 +38,7 @@ public partial class AppSettingsWindow : Window
             TransitionValueText.Text = $"{Math.Round(e.NewValue, 1):F1} 秒";
     }
 
-    private void ShortcutBox_OnPreviewKeyDown(object sender, KeyEventArgs e)
+    private void ShortcutBox_OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
         e.Handled = true;
         if (sender is not TextBox box) return;
