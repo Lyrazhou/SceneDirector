@@ -37,6 +37,8 @@ public partial class MainWindow : Window
     private bool _isBlackout;
     private bool _spotlightEnabled;
     private bool _markerEnabled;
+    private PresentationWindow? _presentationWindow;
+    private bool _isReturningFromPresentation;
     private Rect _windowedBounds;
     private WindowState _windowedState;
     private readonly List<SceneDefinition> _scenes =
@@ -70,6 +72,8 @@ public partial class MainWindow : Window
         RegisterHotkeys();
         Closed += (_, _) =>
         {
+            _isReturningFromPresentation = true;
+            _presentationWindow?.Close();
             StopAllInternalMedia();
             _hotkeys.Dispose();
             _libVlc.Dispose();
@@ -430,6 +434,7 @@ public partial class MainWindow : Window
 
     private void StartPresentation_OnClick(object sender, RoutedEventArgs e)
     {
+        if (_isPresentationMode) return;
         _isPresentationMode = true;
         _spotlightEnabled = false;
         _markerEnabled = false;
@@ -441,35 +446,30 @@ public partial class MainWindow : Window
         MarkerButton.Content = "记号笔";
         PresentationSpotlightButton.Content = "聚光灯";
         PresentationMarkerButton.Content = "记号笔";
-        _windowedState = WindowState;
-        _windowedBounds = WindowState == WindowState.Maximized ? RestoreBounds : new Rect(Left, Top, Width, Height);
-        HeaderDock.Visibility = Visibility.Collapsed;
-        SceneSidebar.Visibility = Visibility.Collapsed;
-        FooterStatus.Visibility = Visibility.Collapsed;
-        PreviewHeader.Visibility = Visibility.Collapsed;
-        StatusText.Visibility = Visibility.Collapsed;
+
+        _presentationWindow = new PresentationWindow { Owner = this, Topmost = true };
+        _presentationWindow.OutputClosed += PresentationWindow_OnClosed;
+        PreviewContentGrid.Children.Remove(MediaFrame);
+        RootLayout.Children.Remove(PresentationOverlay);
+        RootLayout.Children.Remove(BlackoutOverlay);
+        _presentationWindow.OutputHost.Children.Add(MediaFrame);
+        _presentationWindow.OutputHost.Children.Add(PresentationOverlay);
+        _presentationWindow.OutputHost.Children.Add(BlackoutOverlay);
         MediaFrame.Margin = new Thickness(0);
         MediaFrame.CornerRadius = new CornerRadius(0);
         MediaFrame.BorderThickness = new Thickness(0);
-        PreviewPanel.Background = System.Windows.Media.Brushes.Black;
-        MainContentGrid.ColumnDefinitions[0].Width = new GridLength(0);
-        MainContentGrid.ColumnDefinitions[1].Width = new GridLength(0);
-        Grid.SetColumn(PreviewPanel, 0);
-        Grid.SetColumnSpan(PreviewPanel, 3);
-        PreviewPanel.Padding = new Thickness(0);
-        RootLayout.Margin = new Thickness(0);
+        PreviewPanel.Visibility = Visibility.Collapsed;
         PresentationOverlay.Visibility = Visibility.Visible;
-        WindowStyle = WindowStyle.None;
-        ResizeMode = ResizeMode.NoResize;
-        ShowInTaskbar = false;
-        WindowState = WindowState.Normal;
-        Topmost = true;
+        BlackoutOverlay.Visibility = Visibility.Collapsed;
+        _presentationWindow.Show();
         Dispatcher.BeginInvoke(new Action(() =>
         {
-            FullscreenWindowService.CoverMonitor(this, _appSettings.PresentationMonitorDeviceName);
+            if (_presentationWindow is null) return;
+            FullscreenWindowService.CoverMonitor(_presentationWindow, _appSettings.PresentationMonitorDeviceName);
+            SetPresentationOutputForScene(_activeVisualScene);
             PresentationOverlay.Focus();
         }));
-        StatusText.Text = $"全屏演示中 · 按 {_appSettings.ReturnToDirectorShortcut} 返回导播台";
+        StatusText.Text = $"扩展屏展示中 · 主屏保留导播台 · 按 {_appSettings.ReturnToDirectorShortcut} 返回普通模式";
     }
 
     private void ReturnToDirector()
@@ -477,47 +477,47 @@ public partial class MainWindow : Window
         if (!_isPresentationMode) return;
         var restoreAfterBlackout = _isBlackout;
         _isBlackout = false;
-        BlackoutOverlay.Visibility = Visibility.Collapsed;
         _isPresentationMode = false;
-        PresentationOverlay.Visibility = Visibility.Collapsed;
         PresentationToolboxPopup.IsOpen = false;
+        PresentationOverlay.Visibility = Visibility.Collapsed;
+        BlackoutOverlay.Visibility = Visibility.Collapsed;
         _spotlightEnabled = false;
         _markerEnabled = false;
         SpotlightEllipse.Visibility = Visibility.Collapsed;
         MarkerCanvas.Visibility = Visibility.Collapsed;
         MarkerCanvas.IsHitTestVisible = false;
         MarkerCanvas.Strokes.Clear();
-        HeaderDock.Visibility = Visibility.Visible;
-        SceneSidebar.Visibility = Visibility.Visible;
-        FooterStatus.Visibility = Visibility.Visible;
-        PreviewHeader.Visibility = Visibility.Visible;
-        StatusText.Visibility = Visibility.Visible;
+
+        _isReturningFromPresentation = true;
+        if (_presentationWindow is not null)
+        {
+            _presentationWindow.OutputHost.Children.Remove(MediaFrame);
+            _presentationWindow.OutputHost.Children.Remove(PresentationOverlay);
+            _presentationWindow.OutputHost.Children.Remove(BlackoutOverlay);
+            _presentationWindow.OutputClosed -= PresentationWindow_OnClosed;
+            _presentationWindow.Close();
+            _presentationWindow = null;
+        }
+        _isReturningFromPresentation = false;
+        PreviewContentGrid.Children.Add(MediaFrame);
+        RootLayout.Children.Add(PresentationOverlay);
+        RootLayout.Children.Add(BlackoutOverlay);
+        PreviewPanel.Visibility = Visibility.Visible;
         MediaFrame.Margin = new Thickness(0, 22, 0, 22);
         MediaFrame.CornerRadius = new CornerRadius(8);
         MediaFrame.BorderThickness = new Thickness(1);
-        PreviewPanel.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(17, 26, 36));
-        MainContentGrid.ColumnDefinitions[0].Width = new GridLength(310);
-        MainContentGrid.ColumnDefinitions[1].Width = new GridLength(20);
-        Grid.SetColumn(PreviewPanel, 2);
-        Grid.SetColumnSpan(PreviewPanel, 1);
-        PreviewPanel.Padding = new Thickness(24);
-        RootLayout.Margin = new Thickness(24);
-        Topmost = false;
-        ShowInTaskbar = true;
-        ResizeMode = ResizeMode.CanResize;
-        WindowState = WindowState.Normal;
-        WindowStyle = WindowStyle.SingleBorderWindow;
-        Left = _windowedBounds.Left;
-        Top = _windowedBounds.Top;
-        Width = _windowedBounds.Width;
-        Height = _windowedBounds.Height;
-        if (_windowedState == WindowState.Maximized) WindowState = WindowState.Maximized;
         Activate();
         if (restoreAfterBlackout)
         {
             RestoreSceneAfterBlackout();
             Activate();
         }
+    }
+
+    private void PresentationWindow_OnClosed(object? sender, EventArgs e)
+    {
+        if (!_isReturningFromPresentation && _isPresentationMode)
+            Dispatcher.BeginInvoke(new Action(ReturnToDirector));
     }
 
     private void SceneList_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -665,11 +665,8 @@ public partial class MainWindow : Window
         var hardCut = previousVisualScene?.ContinueVideoOnSceneSwitch == true ||
                       scene.ContinueVideoOnSceneSwitch || returningToCachedVideo;
         _sceneHiddenForTransition = null;
-        if (_isPresentationMode && scene.SourceKind != SceneSourceKind.ExternalWindow)
-        {
-            Topmost = true;
-            Activate();
-        }
+        if (_isPresentationMode)
+            SetPresentationOutputForScene(scene);
         if (previousVisualScene?.Id != scene.Id)
         {
             DeactivateVisual(previousVisualScene);
@@ -689,13 +686,12 @@ public partial class MainWindow : Window
         if (sequence != _activationSequence || _isBlackout) return;
 
         _activeVisualScene = scene;
+        SetPresentationOutputForScene(scene);
         switch (scene.SourceKind)
         {
             case SceneSourceKind.ExternalWindow:
-                if (_isPresentationMode) Topmost = false;
                 var activated = _externalWindows.TryActivate(scene.Source, scene.ExternalWindowProcessName,
                     _appSettings.PresentationMonitorDeviceName);
-                if (!activated && _isPresentationMode) Topmost = true;
                 StatusText.Text = activated
                     ? $"已激活外部窗口：{scene.Source} · {scene.Shortcut}"
                     : $"未找到外部窗口：{scene.Source} · 可重新选择窗口或使用标题关键词";
@@ -717,6 +713,14 @@ public partial class MainWindow : Window
         }
         if (sequence != _activationSequence || _isBlackout) return;
         ShowSceneTitle(scene, sequence);
+    }
+
+    private void SetPresentationOutputForScene(SceneDefinition? scene)
+    {
+        if (!_isPresentationMode || _presentationWindow is null) return;
+        var isExternalWindow = scene?.SourceKind == SceneSourceKind.ExternalWindow;
+        _presentationWindow.Topmost = true;
+        MediaFrame.Visibility = isExternalWindow ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private async void ShowSceneTitle(SceneDefinition scene, int sequence)
