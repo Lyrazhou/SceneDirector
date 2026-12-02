@@ -1,5 +1,4 @@
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Input;
 using SceneDirector.Models;
 using SceneDirector.Services;
@@ -41,7 +40,7 @@ public partial class AppSettingsWindow : Window
     private void ShortcutBox_OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
         e.Handled = true;
-        if (sender is not TextBox box) return;
+        if (sender is not System.Windows.Controls.TextBox box) return;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         if (key is Key.Back or Key.Delete)
         {

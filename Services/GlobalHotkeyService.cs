@@ -48,7 +48,7 @@ public sealed class GlobalHotkeyService : IDisposable
 
     public static bool IsValidShortcut(string shortcut)
     {
-        if (!TryParse(shortcut, out _, out _)) return false;
+        if (!TryParse(shortcut, out var modifiers, out _)) return false;
         var key = shortcut.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)[^1];
         return (modifiers & (ModControl | ModAlt | ModWin)) != 0 &&
                !key.Equals("esc", StringComparison.OrdinalIgnoreCase) &&
