@@ -889,7 +889,10 @@ public partial class MainWindow : Window
         if (_activeAudioScene?.Id == scene.Id && _audioPlayer is not null)
             _audioPlayer.Volume = ToVlcVolume(scene.Volume);
         if (_videoPlayers.TryGetValue(scene.Id, out var playback) && playback.Player.IsPlaying)
-            playback.Player.Volume = ToVlcVolume(scene.Volume);
+        {
+            var audible = _activeVisualScene?.Id == scene.Id || scene.VideoAudioToBus;
+            playback.Player.Volume = audible ? ToVlcVolume(scene.Volume) : 0;
+        }
         if (_activeAudioScene?.Id == scene.Id && !_updatingPgmAudioSlider)
         {
             _updatingPgmAudioSlider = true;
@@ -937,7 +940,10 @@ public partial class MainWindow : Window
         if (_activeAudioScene?.Id == _pvwScene.Id && _audioPlayer is not null)
             _audioPlayer.Volume = ToVlcVolume(e.NewValue);
         if (_videoPlayers.TryGetValue(_pvwScene.Id, out var playback) && playback.Player.IsPlaying)
-            playback.Player.Volume = ToVlcVolume(e.NewValue);
+        {
+            var audible = _activeVisualScene?.Id == _pvwScene.Id || _pvwScene.VideoAudioToBus;
+            playback.Player.Volume = audible ? ToVlcVolume(e.NewValue) : 0;
+        }
     }
 
     private void PvwPause_OnClick(object sender, RoutedEventArgs e)
