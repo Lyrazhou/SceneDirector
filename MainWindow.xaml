@@ -3,38 +3,61 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vlc="clr-namespace:LibVLCSharp.WPF;assembly=LibVLCSharp.WPF"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="场景导播台 · SceneDirector" Height="720" Width="1180"
-        MinHeight="600" MinWidth="980" Background="#0B1118" Foreground="#EDF4FA">
-    <Grid x:Name="RootLayout" Margin="24">
+        Title="场景导播台 · SceneDirector" Height="780" Width="1240"
+        MinHeight="680" MinWidth="1020" Background="#0B1118" Foreground="#EDF4FA">
+    <Grid x:Name="RootLayout" Margin="20">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-        <DockPanel x:Name="HeaderDock" Margin="0,0,0,20">
-            <WrapPanel DockPanel.Dock="Right" HorizontalAlignment="Right" MaxWidth="860">
-                <Button Content="保存配置" Click="SaveConfiguration_OnClick" Margin="4" Padding="16,8"/>
-                <Button Content="导出 Profile" Click="ExportProfile_OnClick" Margin="8,0,0,0" Padding="18,8"/>
-                <Button Content="加载 Profile" Click="ImportProfile_OnClick" Margin="8,0,0,0" Padding="18,8"/>
-                <Button Content="设置保底图" Click="SetSafeBackground_OnClick" Margin="4" Padding="16,8" ToolTip="选择常驻保底背景图片"/>
-                <Button Content="清除底图" Click="ClearSafeBackground_OnClick" Margin="4" Padding="16,8" ToolTip="清除自定义保底背景"/>
-                <Button x:Name="BlackoutButton" Content="黑场" Click="Blackout_OnClick" Margin="4" Padding="16,8" Background="#20242A" Foreground="White" ToolTip="黑场快捷键：Ctrl + Shift + B"/>
-                <Button Content="演示设置" Click="OpenAppSettings_OnClick" Margin="4" Padding="16,8" ToolTip="设置黑场、返回快捷键和保底图转场时长"/>
-                <Button x:Name="SpotlightButton" Content="聚光灯" Click="Spotlight_OnClick" Margin="4" Padding="16,8" ToolTip="全屏演示时显示并移动聚光灯"/>
-                <Button x:Name="MarkerButton" Content="记号笔" Click="Marker_OnClick" Margin="4" Padding="16,8" ToolTip="全屏演示时用鼠标绘制标记"/>
-                <Button x:Name="ClearMarkerButton" Content="清除标记" Click="ClearMarker_OnClick" Margin="4" Padding="16,8" ToolTip="清除全部标记"/>
-                <Button Content="截屏" Click="CaptureScreen_OnClick" Margin="4" Padding="16,8" ToolTip="截取当前展示显示器并保存为 PNG"/>
-                <Button Content="新建快捷键" Click="CreateShortcut_OnClick" Margin="8,0,0,0" Padding="18,8"/>
-                <Button Content="编辑设置" Click="Settings_OnClick" Margin="8,0,0,0" Padding="18,8"/>
-                <Button x:Name="StartPresentationButton" Content="全屏开始" Click="StartPresentation_OnClick" Margin="8,0,0,0" Padding="18,8" Background="#4FD1C5" Foreground="#0B1118" ToolTip="开始全屏演示"/>
+
+        <StackPanel x:Name="HeaderDock" Margin="0,0,0,16">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+                    <StackPanel Margin="18,0,0,0">
+                        <TextBlock Text="系统时间" Foreground="{StaticResource MutedBrush}" FontSize="11"/>
+                        <TextBlock x:Name="ClockText" Text="00:00:00" FontSize="24" FontWeight="SemiBold"/>
+                    </StackPanel>
+                    <StackPanel Margin="18,0,0,0">
+                        <TextBlock Text="演出时长" Foreground="{StaticResource MutedBrush}" FontSize="11"/>
+                        <TextBlock x:Name="ShowTimeText" Text="00:00:00" FontSize="24" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}"/>
+                    </StackPanel>
+                    <StackPanel Margin="18,0,0,0">
+                        <TextBlock Text="CPU" Foreground="{StaticResource MutedBrush}" FontSize="11"/>
+                        <TextBlock x:Name="CpuText" Text="0%" FontSize="20" FontWeight="SemiBold"/>
+                    </StackPanel>
+                    <StackPanel Margin="18,0,0,0">
+                        <TextBlock Text="内存" Foreground="{StaticResource MutedBrush}" FontSize="11"/>
+                        <TextBlock x:Name="MemoryText" Text="0%" FontSize="20" FontWeight="SemiBold"/>
+                    </StackPanel>
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock Text="场景导播台" FontSize="26" FontWeight="SemiBold"/>
+                    <TextBlock Text="SceneDirector · 一个按键，调度一个完整展示场景" Foreground="{StaticResource MutedBrush}" Margin="0,3,0,0"/>
+                </StackPanel>
+            </DockPanel>
+            <WrapPanel Margin="0,12,0,0">
+                <Button Content="保存配置" Click="SaveConfiguration_OnClick" Margin="0,0,8,8" Padding="14,7"/>
+                <Button Content="导出 Profile" Click="ExportProfile_OnClick" Margin="0,0,8,8" Padding="14,7"/>
+                <Button Content="加载 Profile" Click="ImportProfile_OnClick" Margin="0,0,8,8" Padding="14,7"/>
+                <Button Content="设置保底图" Click="SetSafeBackground_OnClick" Margin="0,0,8,8" Padding="14,7" ToolTip="选择常驻保底背景图片"/>
+                <Button Content="清除底图" Click="ClearSafeBackground_OnClick" Margin="0,0,8,8" Padding="14,7" ToolTip="清除自定义保底背景"/>
+                <Button x:Name="BlackoutButton" Content="黑场" Click="Blackout_OnClick" Margin="0,0,8,8" Padding="14,7" Background="#20242A" Foreground="White" ToolTip="黑场快捷键：Ctrl + Shift + B"/>
+                <Button Content="演示设置" Click="OpenAppSettings_OnClick" Margin="0,0,8,8" Padding="14,7" ToolTip="设置快捷键、转场、标题和工具箱参数"/>
+                <Button x:Name="SpotlightButton" Content="聚光灯" Click="Spotlight_OnClick" Margin="0,0,8,8" Padding="14,7" ToolTip="全屏演示时显示聚光灯"/>
+                <Button x:Name="MarkerButton" Content="记号笔" Click="Marker_OnClick" Margin="0,0,8,8" Padding="14,7" ToolTip="全屏演示时用鼠标绘制标记"/>
+                <Button x:Name="ClearMarkerButton" Content="清除标记" Click="ClearMarker_OnClick" Margin="0,0,8,8" Padding="14,7" ToolTip="清除全部标记"/>
+                <Button Content="截屏" Click="CaptureScreen_OnClick" Margin="0,0,8,8" Padding="14,7" ToolTip="截取当前展示显示器并保存为 PNG"/>
+                <Button Content="新建快捷键" Click="CreateShortcut_OnClick" Margin="0,0,8,8" Padding="14,7"/>
+                <Button Content="编辑设置" Click="Settings_OnClick" Margin="0,0,8,8" Padding="14,7"/>
+                <Button x:Name="StartPresentationButton" Content="全屏开始" Click="StartPresentation_OnClick" Margin="0,0,0,8" Padding="16,7" Background="#4FD1C5" Foreground="#0B1118" ToolTip="开始全屏演示"/>
             </WrapPanel>
-            <StackPanel>
-                <TextBlock Text="场景导播台" FontSize="28" FontWeight="SemiBold"/>
-                <TextBlock Text="SceneDirector · 一个按键，调度一个完整展示场景" Foreground="{StaticResource MutedBrush}" Margin="0,4,0,0"/>
-            </StackPanel>
-        </DockPanel>
+        </StackPanel>
+
         <Grid x:Name="MainContentGrid" Grid.Row="1">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="310"/><ColumnDefinition Width="20"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <Border x:Name="SceneSidebar" Grid.Column="0" Background="{StaticResource PanelBrush}" CornerRadius="12" Padding="16">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="330"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+
+            <Border x:Name="SceneSidebar" Grid.Column="0" Background="{StaticResource PanelBrush}" CornerRadius="12" Padding="14">
                 <DockPanel>
-                    <TextBlock DockPanel.Dock="Top" Text="场景键" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12"/>
-                    <ListBox x:Name="SceneList" SelectionChanged="SceneList_OnSelectionChanged" PreviewMouseRightButtonDown="SceneList_OnPreviewMouseRightButtonDown" Background="Transparent" BorderThickness="0" Foreground="#EDF4FA" HorizontalContentAlignment="Stretch">
+                    <TextBlock DockPanel.Dock="Top" Text="节目单" FontSize="18" FontWeight="SemiBold" Margin="2,0,0,10"/>
+                    <ListBox x:Name="SceneList" SelectionChanged="SceneList_OnSelectionChanged" PreviewMouseRightButtonDown="SceneList_OnPreviewMouseRightButtonDown" Background="Transparent" BorderThickness="0" Foreground="#EDF4FA" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                         <ListBox.ContextMenu>
                             <ContextMenu>
                                 <MenuItem Header="编辑设置" Click="EditSelectedScene_OnClick"/>
@@ -42,10 +65,23 @@
                         </ListBox.ContextMenu>
                         <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <Border Padding="10,8" Margin="0,2" CornerRadius="6">
+                                <Border Padding="10,8" Margin="0,3" CornerRadius="6" Background="#121C26">
                                     <StackPanel>
-                                        <TextBlock Text="{Binding Shortcut}" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}"/>
-                                        <TextBlock Text="{Binding Name}" FontSize="14" Margin="0,3,0,0"/>
+                                        <DockPanel>
+                                            <TextBlock Text="{Binding Shortcut}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}"/>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding IdLabel}" FontSize="11" Foreground="#6B7F93" HorizontalAlignment="Right"/>
+                                        </DockPanel>
+                                        <TextBlock Text="{Binding Name}" FontSize="14" Margin="0,3,0,6" TextTrimming="CharacterEllipsis"/>
+                                        <DockPanel>
+                                            <TextBlock Text="音量" FontSize="11" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                            <Slider Minimum="0" Maximum="1" Value="{Binding Volume, Mode=TwoWay}" Tag="{Binding}" ValueChanged="SceneVolume_OnValueChanged" VerticalAlignment="Center" ToolTip="实时调节该节目音量"/>
+                                        </DockPanel>
+                                        <WrapPanel Margin="0,6,0,0">
+                                            <Button Content="推入" Tag="{Binding}" Click="ScenePush_OnClick" Margin="0,0,6,0" Padding="10,3" FontSize="11"/>
+                                            <Button Content="暂停/继续" Tag="{Binding}" Click="ScenePause_OnClick" IsEnabled="{Binding IsMediaScene}" Margin="0,0,6,0" Padding="10,3" FontSize="11"/>
+                                            <Button Content="停止" Tag="{Binding}" Click="SceneStop_OnClick" IsEnabled="{Binding IsMediaScene}" Margin="0,0,6,0" Padding="10,3" FontSize="11"/>
+                                            <Button Content="回起点" Tag="{Binding}" Click="SceneRewind_OnClick" IsEnabled="{Binding IsMediaScene}" Padding="10,3" FontSize="11"/>
+                                        </WrapPanel>
                                     </StackPanel>
                                 </Border>
                             </DataTemplate>
@@ -53,43 +89,145 @@
                     </ListBox>
                 </DockPanel>
             </Border>
-            <Border x:Name="PreviewPanel" Grid.Column="2" Background="#111A24" CornerRadius="12" Padding="24">
-                <Grid x:Name="PreviewContentGrid">
-                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                    <StackPanel x:Name="PreviewHeader">
-                        <TextBlock x:Name="SceneTitle" Text="尚未选择场景" FontSize="24" FontWeight="SemiBold"/>
-                        <TextBlock x:Name="SceneMeta" Foreground="{StaticResource MutedBrush}" Margin="0,6,0,0"/>
-                    </StackPanel>
-                    <Border x:Name="MediaFrame" Grid.Row="1" Margin="0,22" Background="#080C11" CornerRadius="8" BorderBrush="#263646" BorderThickness="1">
-                        <Grid>
-                            <Image x:Name="SafeBackgroundImage" Stretch="UniformToFill" Visibility="Collapsed"/>
-                            <TextBlock x:Name="SafeBackgroundText" Text="常驻底图 / 安全底图" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526477" FontSize="20"/>
-                            <Image x:Name="ImageSurface" Stretch="Uniform" Visibility="Collapsed"/>
-                            <Grid x:Name="VideoPlayerHost"/>
-                            <wv2:WebView2 x:Name="WebSurface" Visibility="Collapsed"/>
-                            <TextBlock x:Name="TextSurface" Visibility="Collapsed" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="48" FontSize="36" TextAlignment="Center"/>
-                            <Border x:Name="TitleOverlay" Background="#CC0B1118" CornerRadius="6" Padding="16,10" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="18" Visibility="Collapsed">
-                                <TextBlock x:Name="OverlayText" FontSize="16"/>
+
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="14"/>
+                    <RowDefinition Height="286"/>
+                </Grid.RowDefinitions>
+
+                <Border x:Name="PgmPanel" Grid.Row="0" Background="#0F1720" CornerRadius="12" Padding="16">
+                    <Grid>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <DockPanel>
+                            <TextBlock Text="PGM · 正式输出" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" FontSize="13"/>
+                            <TextBlock x:Name="PgmTitleText" DockPanel.Dock="Right" HorizontalAlignment="Right" FontSize="13" Foreground="{StaticResource MutedBrush}"/>
+                        </DockPanel>
+                        <Grid x:Name="PreviewContentGrid" Grid.Row="1" Margin="0,12,0,0">
+                            <Border x:Name="MediaFrame" Background="#080C11" CornerRadius="8" BorderBrush="#263646" BorderThickness="1">
+                                <Grid>
+                                    <Image x:Name="SafeBackgroundImage" Stretch="UniformToFill" Visibility="Collapsed"/>
+                                    <TextBlock x:Name="SafeBackgroundText" Text="常驻底图 / 安全底图" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526477" FontSize="20"/>
+                                    <Image x:Name="ImageSurface" Stretch="Uniform" Visibility="Collapsed"/>
+                                    <Grid x:Name="VideoPlayerHost"/>
+                                    <wv2:WebView2 x:Name="WebSurface" Visibility="Collapsed"/>
+                                    <Border x:Name="TextOverlayHost" Visibility="Collapsed" Background="Transparent">
+                                        <Grid>
+                                            <TextBlock x:Name="TextSurface" Visibility="Collapsed" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="48" FontSize="36" TextAlignment="Center"/>
+                                            <FlowDocumentScrollViewer x:Name="TextMarkdownViewer" Visibility="Collapsed" Background="Transparent"
+                                                                      VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Hidden"
+                                                                      IsHitTestVisible="False" Padding="48"/>
+                                        </Grid>
+                                    </Border>
+                                    <Border x:Name="TitleOverlay" Background="#CC0B1118" CornerRadius="6" Padding="16,10" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="18" Visibility="Collapsed">
+                                        <TextBlock x:Name="OverlayText" FontSize="16" Foreground="White"/>
+                                    </Border>
+                                </Grid>
+                            </Border>
+                            <Border x:Name="PgmStatusPanel" Visibility="Collapsed" Background="#080C11" CornerRadius="8" Padding="16">
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="230"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                    <Border Background="#0D151D" CornerRadius="6" Height="130" VerticalAlignment="Top">
+                                        <Grid>
+                                            <TextBlock x:Name="PgmThumbnailHint" Text="静态缩略图" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526477" FontSize="12"/>
+                                            <Image x:Name="PgmThumbnail" Stretch="Uniform" Visibility="Collapsed"/>
+                                        </Grid>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Margin="18,0,0,0">
+                                        <TextBlock x:Name="PgmStatusTitle" Text="暂无正式输出" FontSize="22" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="PgmStatusMeta" Foreground="{StaticResource MutedBrush}" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="PgmStatusDetail" Foreground="#CFE0EF" Margin="0,10,0,0" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Grid>
                             </Border>
                         </Grid>
-                    </Border>
-                    <TextBlock Grid.Row="2" x:Name="StatusText" Text="就绪 · 推荐快捷键：Ctrl + Shift + F1 ~ F12" Foreground="{StaticResource MutedBrush}"/>
-                </Grid>
-            </Border>
+                        <Grid x:Name="PgmAudioControls" Grid.Row="2" Margin="0,12,0,0" Visibility="Collapsed">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="暂停/继续" Click="PgmAudioPause_OnClick" Padding="12,5" Margin="0,0,6,0" FontSize="11"/>
+                                <Button Content="停止" Click="PgmAudioStop_OnClick" Padding="12,5" Margin="0,0,6,0" FontSize="11"/>
+                                <Button Content="回起点" Click="PgmAudioRewind_OnClick" Padding="12,5" FontSize="11"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0">
+                                <TextBlock Text="音量" Foreground="{StaticResource MutedBrush}" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <Slider x:Name="PgmAudioSlider" Width="180" Minimum="0" Maximum="1" ValueChanged="PgmAudioVolume_OnValueChanged" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <TextBlock x:Name="PgmAudioTime" Grid.Column="2" Text="00:00 / 00:00" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" FontSize="12"/>
+                        </Grid>
+                    </Grid>
+                </Border>
+
+                <Border x:Name="PvwPanel" Grid.Row="2" Background="#101A24" CornerRadius="12" Padding="16" BorderBrush="#2A3B4D" BorderThickness="1">
+                    <Grid>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <DockPanel>
+                            <TextBlock Text="PVW · 预监" Foreground="#FFD60A" FontWeight="SemiBold" FontSize="13"/>
+                            <TextBlock x:Name="PvwTitleText" DockPanel.Dock="Right" HorizontalAlignment="Right" FontSize="13" Foreground="{StaticResource MutedBrush}"/>
+                        </DockPanel>
+                        <Grid Grid.Row="1" Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Border Background="#0A1118" CornerRadius="6">
+                                <Grid>
+                                    <TextBlock x:Name="PvwPlaceholderText" Text="点击左侧节目条预监" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526477" FontSize="12"/>
+                                    <Image x:Name="PvwThumbnail" Stretch="Uniform" Visibility="Collapsed"/>
+                                    <TextBlock x:Name="PvwTextPreview" Visibility="Collapsed" TextWrapping="Wrap" Margin="12" Foreground="#CFE0EF" FontSize="13" VerticalAlignment="Center"/>
+                                </Grid>
+                            </Border>
+                            <StackPanel Grid.Column="1" Margin="14,0,0,0">
+                                <TextBlock x:Name="PvwSceneTitle" Text="未选择节目" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="PvwSceneMeta" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,4,0,0" FontSize="12"/>
+                                <TextBlock x:Name="PvwSceneInfo" Foreground="#CFE0EF" TextWrapping="Wrap" Margin="0,8,0,0" FontSize="12"/>
+                            </StackPanel>
+                        </Grid>
+                        <Grid Grid.Row="2" Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="音量" Foreground="{StaticResource MutedBrush}" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <Slider x:Name="PvwVolumeSlider" Width="110" Minimum="0" Maximum="1" ValueChanged="PvwVolume_OnValueChanged" VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="预调该节目音量，推入后生效"/>
+                                <Button Content="暂停/继续" Click="PvwPause_OnClick" Padding="10,5" FontSize="11" Margin="0,0,6,0"/>
+                                <Button Content="停止" Click="PvwStop_OnClick" Padding="10,5" FontSize="11" Margin="0,0,6,0"/>
+                                <Button Content="回起点" Click="PvwRewind_OnClick" Padding="10,5" FontSize="11"/>
+                            </StackPanel>
+                            <TextBlock x:Name="PvwPushHint" Grid.Column="1" Text="Ctrl + Enter 推入" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" FontSize="12" Margin="12,0"/>
+                            <Button x:Name="PvwPushButton" Grid.Column="2" Content="推入 PGM" Click="PvwPush_OnClick" Background="#FFD60A" Foreground="#0B1118" Padding="18,7" FontWeight="SemiBold"/>
+                        </Grid>
+                    </Grid>
+                </Border>
+            </Grid>
         </Grid>
-        <StatusBar x:Name="FooterStatus" Grid.Row="2" Margin="0,18,0,0" Background="Transparent" Foreground="{StaticResource MutedBrush}">
-            <StatusBarItem Content="单机模式"/><Separator/><StatusBarItem Content="底图保护：可配置转场"/><Separator/><StatusBarItem Content="阶段二/三预览版"/>
+
+        <StatusBar x:Name="FooterStatus" Grid.Row="2" Margin="0,12,0,0" Background="Transparent" Foreground="{StaticResource MutedBrush}">
+            <StatusBarItem>
+                <TextBlock x:Name="StatusText" Text="就绪 · 推荐快捷键：Ctrl + Shift + F1 ~ F12"/>
+            </StatusBarItem>
+            <Separator/>
+            <StatusBarItem Content="单机模式"/>
+            <Separator/>
+            <StatusBarItem Content="音频与画面独立调度"/>
         </StatusBar>
+
         <Grid x:Name="PresentationOverlay" Grid.RowSpan="3" Visibility="Collapsed" Focusable="True">
             <Canvas x:Name="SpotlightLayer" Visibility="Collapsed" IsHitTestVisible="False">
                 <Path x:Name="SpotlightDimPath" Fill="#000000" Opacity="0.75"/>
             </Canvas>
+            <Border x:Name="PresentationTextHost" Visibility="Collapsed" IsHitTestVisible="False">
+                <Grid>
+                    <TextBlock x:Name="PresentationTextSurface" Visibility="Collapsed" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="48" FontSize="36" TextAlignment="Center"/>
+                    <FlowDocumentScrollViewer x:Name="PresentationTextMarkdown" Visibility="Collapsed" Background="Transparent"
+                                              VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Hidden"
+                                              IsHitTestVisible="False" Padding="48"/>
+                </Grid>
+            </Border>
             <Canvas x:Name="MarkerCanvas" Background="Transparent" Visibility="Collapsed" IsHitTestVisible="False"
                     MouseLeftButtonDown="MarkerCanvas_OnMouseLeftButtonDown"
                     MouseLeftButtonUp="MarkerCanvas_OnMouseLeftButtonUp"
                     MouseRightButtonDown="MarkerCanvas_OnMouseRightButtonDown"
                     MouseRightButtonUp="MarkerCanvas_OnMouseRightButtonUp"
                     MouseMove="MarkerCanvas_OnMouseMove"/>
+            <Border x:Name="PresentationTitleOverlay" Background="#CC0B1118" CornerRadius="6" Padding="16,10" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="18" Visibility="Collapsed" IsHitTestVisible="False">
+                <TextBlock x:Name="PresentationTitleText" FontSize="16" Foreground="White"/>
+            </Border>
             <TextBlock x:Name="PresentationSceneTitle" Text="尚未选择场景" Visibility="Collapsed"/>
             <TextBlock x:Name="PresentationHint" Text="按 Ctrl + ` 返回场景导播台" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,32" Foreground="#8292A5" FontSize="16"/>
             <Popup x:Name="PresentationToolboxPopup" PlacementTarget="{Binding ElementName=PresentationOverlay}"
@@ -102,7 +240,8 @@
                         <Button x:Name="PresentationClearMarkerButton" Content="清除标记" Click="ClearMarker_OnClick" Margin="0,0,8,0" Padding="12,6" ToolTip="清除全部标记"/>
                         <Button x:Name="PresentationCaptureButton" Content="截屏" Click="CaptureScreen_OnClick" Margin="0,0,8,0" Padding="12,6" ToolTip="截屏快捷键"/>
                         <Button x:Name="PresentationBlackoutFallbackButton" Content="黑场" Click="Blackout_OnClick" Visibility="Collapsed" Margin="0,0,8,0" Padding="16,8" ToolTip="备用黑场按钮"/>
-                        <Button x:Name="PresentationReturnFallbackButton" Content="返回导播台" Click="ReturnFallback_OnClick" Visibility="Collapsed" Padding="16,8" ToolTip="备用返回按钮"/>
+                        <Button x:Name="PresentationReturnFallbackButton" Content="返回导播台" Click="ReturnFallback_OnClick" Visibility="Collapsed" Margin="0,0,8,0" Padding="16,8" ToolTip="备用返回按钮"/>
+                        <Button Content="关闭" Click="CloseToolbox_OnClick" Padding="12,6" ToolTip="关闭工具栏"/>
                     </StackPanel>
                 </Border>
             </Popup>

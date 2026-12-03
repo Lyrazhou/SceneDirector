@@ -11,7 +11,14 @@ public sealed class AppSettings
     public string MarkerShortcut { get; set; } = "Ctrl + Shift + M";
     public string MarkerClearShortcut { get; set; } = "Ctrl + Shift + C";
     public string CaptureScreenShortcut { get; set; } = "Ctrl + Shift + S";
+    public string PushPreviewShortcut { get; set; } = "Ctrl + Enter";
     public string PresentationMonitorDeviceName { get; set; } = string.Empty;
+
+    /// <summary>是否在场景切换时显示场景标题标签。</summary>
+    public bool ShowSceneTitle { get; set; } = true;
+
+    /// <summary>场景标题标签显示秒数。</summary>
+    public double SceneTitleSeconds { get; set; } = 5;
 
     /// <summary>聚光灯亮区半径（像素）。</summary>
     public double SpotlightRadius { get; set; } = 160;

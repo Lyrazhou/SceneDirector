@@ -11,6 +11,9 @@ public static class FullscreenWindowService
     private const uint SwpNoOwnerZOrder = 0x0200;
     private const uint SwpFrameChanged = 0x0020;
     private const uint SwpShowWindow = 0x0040;
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoMove = 0x0002;
+    private const uint SwpNoActivate = 0x0010;
     private const int GwlExStyle = -20;
     private const int WsExTransparent = 0x00000020;
     private static readonly IntPtr HwndTopmost = new(-1);
@@ -28,6 +31,17 @@ public static class FullscreenWindowService
         var style = GetWindowLong(handle, GwlExStyle);
         var updated = enabled ? style | WsExTransparent : style & ~WsExTransparent;
         if (updated != style) SetWindowLong(handle, GwlExStyle, updated);
+    }
+
+    /// <summary>
+    /// 在不激活窗口的前提下把窗口提升到置顶序列最上层，用于外部窗口被激活后重新压住覆盖层。
+    /// </summary>
+    public static void BringToTop(Window window)
+    {
+        var handle = new WindowInteropHelper(window).Handle;
+        if (handle == IntPtr.Zero) return;
+        SetWindowPos(handle, HwndTopmost, 0, 0, 0, 0,
+            SwpNoMove | SwpNoSize | SwpNoActivate | SwpShowWindow);
     }
 
     public static IReadOnlyList<DisplayInfo> ListDisplays()

@@ -46,7 +46,8 @@
                     <Grid.ColumnDefinitions><ColumnDefinition Width="190"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/><RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0" Text="黑场快捷键" VerticalAlignment="Center" Margin="0,0,16,14"/>
@@ -66,7 +67,18 @@
                     <TextBlock Grid.Row="3" Text="展示输出屏幕" VerticalAlignment="Center" Margin="0,0,16,14"/>
                     <ComboBox x:Name="DisplayList" Grid.Row="3" Grid.Column="1" Margin="0,0,0,14" Padding="8"/>
 
-                    <TextBlock Grid.Row="4" Grid.ColumnSpan="2" TextWrapping="Wrap" Foreground="#9AAABD" VerticalAlignment="Top" Margin="0,8,0,0">
+                    <TextBlock Grid.Row="4" Text="推入 PGM 快捷键" VerticalAlignment="Center" Margin="0,0,16,14"/>
+                    <TextBox x:Name="PushPreviewShortcutBox" Grid.Row="4" Grid.Column="1" Padding="8" Margin="0,0,0,14" IsReadOnly="True" PreviewKeyDown="ShortcutBox_OnPreviewKeyDown" ToolTip="将 PVW 推入正式输出，默认 Ctrl + Enter"/>
+
+                    <TextBlock Grid.Row="5" Text="场景标题标签" VerticalAlignment="Center" Margin="0,0,16,14"/>
+                    <Grid Grid.Row="5" Grid.Column="1" Margin="0,0,0,14">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
+                        <CheckBox x:Name="ShowSceneTitleCheck" Content="显示" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                        <Slider x:Name="TitleSecondsSlider" Grid.Column="1" Minimum="1" Maximum="30" TickFrequency="0.5" IsSnapToTickEnabled="True" ValueChanged="TitleSecondsSlider_OnValueChanged" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="TitleSecondsValueText" Grid.Column="2" Text="5.0 秒" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                    </Grid>
+
+                    <TextBlock Grid.Row="6" Grid.ColumnSpan="2" TextWrapping="Wrap" Foreground="#9AAABD" VerticalAlignment="Top" Margin="0,8,0,0">
                         <Run Text="转场时长为 0.0 秒时直接切换；续播视频的切场始终硬切。"/><LineBreak/>
                         <Run Text="快捷键必须包含 Ctrl、Alt 或 Windows 修饰键；点击输入框后直接按下组合键。若被系统或其他程序占用，保存时会提示。"/><LineBreak/>
                         <Run Text="全屏开始时输出到所选屏幕；找不到已保存的屏幕时自动回退到当前屏幕。"/>

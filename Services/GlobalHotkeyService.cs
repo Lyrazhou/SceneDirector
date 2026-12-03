@@ -14,6 +14,19 @@ public sealed class GlobalHotkeyService : IDisposable
     private const uint VkF1 = 0x70;
     private const uint VkEscape = 0x1B;
     private const uint VkOem3 = 0xC0;
+    private const uint VkTab = 0x09;
+    private const uint VkReturn = 0x0D;
+    private const uint VkSpace = 0x20;
+    private const uint VkPageUp = 0x21;
+    private const uint VkPageDown = 0x22;
+    private const uint VkEnd = 0x23;
+    private const uint VkHome = 0x24;
+    private const uint VkLeft = 0x25;
+    private const uint VkUp = 0x26;
+    private const uint VkRight = 0x27;
+    private const uint VkDown = 0x28;
+    private const uint VkInsert = 0x2D;
+    private const uint VkDelete = 0x2E;
 
     private readonly HwndSource _source;
     private readonly Dictionary<int, Action> _handlers = [];
@@ -83,7 +96,26 @@ public sealed class GlobalHotkeyService : IDisposable
             virtualKey = VkOem3;
         else
         {
-            if (key.Length == 1 && char.IsAsciiLetterOrDigit(key[0]))
+            var named = key.ToLowerInvariant() switch
+            {
+                "enter" or "return" => VkReturn,
+                "tab" => VkTab,
+                "space" => VkSpace,
+                "pageup" or "pgup" => VkPageUp,
+                "pagedown" or "pgdn" => VkPageDown,
+                "end" => VkEnd,
+                "home" => VkHome,
+                "left" => VkLeft,
+                "up" => VkUp,
+                "right" => VkRight,
+                "down" => VkDown,
+                "insert" or "ins" => VkInsert,
+                "delete" or "del" => VkDelete,
+                _ => 0u
+            };
+            if (named != 0)
+                virtualKey = named;
+            else if (key.Length == 1 && char.IsAsciiLetterOrDigit(key[0]))
                 virtualKey = char.ToUpperInvariant(key[0]);
             else
             {

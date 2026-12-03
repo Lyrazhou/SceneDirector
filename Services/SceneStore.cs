@@ -131,6 +131,7 @@ public sealed class SceneStore
         var markerTemporarySeconds = double.IsFinite(settings.MarkerTemporarySeconds)
             ? Math.Clamp(settings.MarkerTemporarySeconds, 0, 30)
             : 3;
+        var titleSeconds = double.IsFinite(settings.SceneTitleSeconds) ? Math.Clamp(settings.SceneTitleSeconds, 1, 30) : 5;
 
         return new AppSettings
         {
@@ -143,17 +144,20 @@ public sealed class SceneStore
             MarkerShortcut = string.IsNullOrWhiteSpace(settings.MarkerShortcut) ? "Ctrl + Shift + M" : settings.MarkerShortcut,
             MarkerClearShortcut = string.IsNullOrWhiteSpace(settings.MarkerClearShortcut) ? "Ctrl + Shift + C" : settings.MarkerClearShortcut,
             CaptureScreenShortcut = string.IsNullOrWhiteSpace(settings.CaptureScreenShortcut) ? "Ctrl + Shift + S" : settings.CaptureScreenShortcut,
+            PushPreviewShortcut = string.IsNullOrWhiteSpace(settings.PushPreviewShortcut) ? "Ctrl + Enter" : settings.PushPreviewShortcut,
+            ShowSceneTitle = settings.ShowSceneTitle,
+            SceneTitleSeconds = titleSeconds,
             PresentationMonitorDeviceName = settings.PresentationMonitorDeviceName ?? string.Empty,
             SpotlightRadius = spotlightRadius,
             SpotlightDimOpacity = spotlightDim,
-            MarkerColor = NormalizeMarkerColor(settings.MarkerColor),
+            MarkerColor = NormalizeColor(settings.MarkerColor),
             MarkerThickness = markerThickness,
             MarkerTemporarySeconds = markerTemporarySeconds,
             ScreenshotFolder = settings.ScreenshotFolder ?? string.Empty
         };
     }
 
-    private static string NormalizeMarkerColor(string? color)
+    private static string NormalizeColor(string? color)
     {
         if (string.IsNullOrWhiteSpace(color)) return "#FFFF4500";
         var trimmed = color.Trim();
@@ -182,7 +186,10 @@ public sealed class SceneStore
                     Source = scene.Source ?? string.Empty,
                     Description = scene.Description ?? string.Empty,
                     Volume = double.IsFinite(scene.Volume) ? Math.Clamp(scene.Volume, 0, 1) : 1.0,
-                    ExternalWindowProcessName = scene.ExternalWindowProcessName ?? string.Empty
+                    ExternalWindowProcessName = scene.ExternalWindowProcessName ?? string.Empty,
+                    NextSceneId = scene.NextSceneId ?? string.Empty,
+                    TextColor = NormalizeColor(scene.TextColor),
+                    TextFontSize = double.IsFinite(scene.TextFontSize) ? Math.Clamp(scene.TextFontSize, 10, 200) : 36
                 };
             })
             .ToList() ?? new List<SceneDefinition>();

@@ -24,9 +24,9 @@ v + YYMMDD + 当日版本序号
 由于 Windows 程序集版本字段要求数字格式，工程同时保存数字化版本，例如：
 
 ```text
-AssemblyVersion: 1.0.26123.1
-FileVersion:     1.0.26123.1
-Informational:   v261203A
+AssemblyVersion: 1.0.26123.2
+FileVersion:     1.0.26123.2
+Informational:   v261203B
 ```
 
 用户可见版本以 `InformationalVersion` 和 GitHub Release 标签为准。

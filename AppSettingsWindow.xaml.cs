@@ -24,6 +24,9 @@ public partial class AppSettingsWindow : Window
         MarkerShortcutBox.Text = settings.MarkerShortcut;
         MarkerClearShortcutBox.Text = settings.MarkerClearShortcut;
         CaptureScreenShortcutBox.Text = settings.CaptureScreenShortcut;
+        PushPreviewShortcutBox.Text = settings.PushPreviewShortcut;
+        ShowSceneTitleCheck.IsChecked = settings.ShowSceneTitle;
+        TitleSecondsSlider.Value = Math.Clamp(settings.SceneTitleSeconds, 1, 30);
         TransitionSlider.Value = Math.Clamp(settings.SafeBackgroundTransitionSeconds, 0, 30);
         SpotlightRadiusSlider.Value = Math.Clamp(settings.SpotlightRadius, 40, 800);
         SpotlightDimSlider.Value = Math.Clamp(settings.SpotlightDimOpacity, 0.15, 0.95);
@@ -42,6 +45,12 @@ public partial class AppSettingsWindow : Window
     {
         if (TransitionValueText is not null)
             TransitionValueText.Text = $"{Math.Round(e.NewValue, 1):F1} 秒";
+    }
+
+    private void TitleSecondsSlider_OnValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (TitleSecondsValueText is not null)
+            TitleSecondsValueText.Text = $"{Math.Round(e.NewValue, 1):F1} 秒";
     }
 
     private void SpotlightRadiusSlider_OnValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -120,8 +129,24 @@ public partial class AppSettingsWindow : Window
         if (key is >= Key.A and <= Key.Z) return key.ToString();
         if (key is >= Key.D0 and <= Key.D9) return key.ToString()[1..];
         if (key is >= Key.F1 and <= Key.F12) return key.ToString();
-        if (key == Key.Oem3) return "`";
-        return null;
+        return key switch
+        {
+            Key.Oem3 => "`",
+            Key.Enter => "Enter",
+            Key.Tab => "Tab",
+            Key.Space => "Space",
+            Key.Home => "Home",
+            Key.End => "End",
+            Key.PageUp => "PageUp",
+            Key.PageDown => "PageDown",
+            Key.Insert => "Insert",
+            Key.Delete => "Delete",
+            Key.Left => "Left",
+            Key.Up => "Up",
+            Key.Right => "Right",
+            Key.Down => "Down",
+            _ => null
+        };
     }
 
     private static bool IsValidColor(string text)
@@ -150,7 +175,8 @@ public partial class AppSettingsWindow : Window
         var marker = MarkerShortcutBox.Text.Trim();
         var markerClear = MarkerClearShortcutBox.Text.Trim();
         var captureScreen = CaptureScreenShortcutBox.Text.Trim();
-        var shortcuts = new[] { blackout, returnShortcut, toolbox, spotlight, marker, markerClear, captureScreen };
+        var pushPreview = PushPreviewShortcutBox.Text.Trim();
+        var shortcuts = new[] { blackout, returnShortcut, toolbox, spotlight, marker, markerClear, captureScreen, pushPreview };
         if (shortcuts.Any(shortcut => !GlobalHotkeyService.IsValidShortcut(shortcut)))
         {
             MessageBox.Show(this,
@@ -198,6 +224,9 @@ public partial class AppSettingsWindow : Window
             MarkerShortcut = marker,
             MarkerClearShortcut = markerClear,
             CaptureScreenShortcut = captureScreen,
+            PushPreviewShortcut = pushPreview,
+            ShowSceneTitle = ShowSceneTitleCheck.IsChecked == true,
+            SceneTitleSeconds = Math.Round(TitleSecondsSlider.Value, 1),
             PresentationMonitorDeviceName = (DisplayList.SelectedItem as DisplayInfo)?.DeviceName ?? string.Empty,
             SpotlightRadius = Math.Round(SpotlightRadiusSlider.Value),
             SpotlightDimOpacity = Math.Round(SpotlightDimSlider.Value, 2),
