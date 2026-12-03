@@ -22,8 +22,15 @@ public partial class AppSettingsWindow : Window
         ToolboxShortcutBox.Text = settings.ToolboxShortcut;
         SpotlightShortcutBox.Text = settings.SpotlightShortcut;
         MarkerShortcutBox.Text = settings.MarkerShortcut;
+        MarkerClearShortcutBox.Text = settings.MarkerClearShortcut;
         CaptureScreenShortcutBox.Text = settings.CaptureScreenShortcut;
         TransitionSlider.Value = Math.Clamp(settings.SafeBackgroundTransitionSeconds, 0, 30);
+        SpotlightRadiusSlider.Value = Math.Clamp(settings.SpotlightRadius, 40, 800);
+        SpotlightDimSlider.Value = Math.Clamp(settings.SpotlightDimOpacity, 0.15, 0.95);
+        MarkerColorBox.Text = settings.MarkerColor;
+        MarkerThicknessSlider.Value = Math.Clamp(settings.MarkerThickness, 1, 30);
+        MarkerTempSlider.Value = Math.Clamp(settings.MarkerTemporarySeconds, 1, 30);
+        ScreenshotFolderBox.Text = settings.ScreenshotFolder;
         var displays = FullscreenWindowService.ListDisplays();
         DisplayList.ItemsSource = displays;
         DisplayList.SelectedItem = displays.FirstOrDefault(display =>
@@ -35,6 +42,48 @@ public partial class AppSettingsWindow : Window
     {
         if (TransitionValueText is not null)
             TransitionValueText.Text = $"{Math.Round(e.NewValue, 1):F1} 秒";
+    }
+
+    private void SpotlightRadiusSlider_OnValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (SpotlightRadiusValueText is not null)
+            SpotlightRadiusValueText.Text = $"{Math.Round(e.NewValue)} px";
+    }
+
+    private void SpotlightDimSlider_OnValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (SpotlightDimValueText is not null)
+            SpotlightDimValueText.Text = $"调暗 {Math.Round(e.NewValue * 100)}%";
+    }
+
+    private void MarkerThicknessSlider_OnValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (MarkerThicknessValueText is not null)
+            MarkerThicknessValueText.Text = $"{Math.Round(e.NewValue)} px";
+    }
+
+    private void MarkerTempSlider_OnValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (MarkerTempValueText is not null)
+            MarkerTempValueText.Text = $"{Math.Round(e.NewValue, 1):F1} 秒";
+    }
+
+    private void MarkerColorPreset_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button { Tag: string color })
+            MarkerColorBox.Text = color;
+    }
+
+    private void BrowseScreenshotFolder_OnClick(object sender, RoutedEventArgs e)
+    {
+        using var dialog = new System.Windows.Forms.FolderBrowserDialog
+        {
+            Description = "选择截屏保存文件夹",
+            UseDescriptionForTitle = true,
+            SelectedPath = ScreenshotFolderBox.Text
+        };
+        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+            ScreenshotFolderBox.Text = dialog.SelectedPath;
     }
 
     private void ShortcutBox_OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -75,6 +124,23 @@ public partial class AppSettingsWindow : Window
         return null;
     }
 
+    private static bool IsValidColor(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        try
+        {
+            return System.Windows.Media.ColorConverter.ConvertFromString(text.Trim()) is System.Windows.Media.Color;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+        catch (NotSupportedException)
+        {
+            return false;
+        }
+    }
+
     private void SaveButton_OnClick(object sender, RoutedEventArgs e)
     {
         var blackout = BlackoutShortcutBox.Text.Trim();
@@ -82,8 +148,9 @@ public partial class AppSettingsWindow : Window
         var toolbox = ToolboxShortcutBox.Text.Trim();
         var spotlight = SpotlightShortcutBox.Text.Trim();
         var marker = MarkerShortcutBox.Text.Trim();
+        var markerClear = MarkerClearShortcutBox.Text.Trim();
         var captureScreen = CaptureScreenShortcutBox.Text.Trim();
-        var shortcuts = new[] { blackout, returnShortcut, toolbox, spotlight, marker, captureScreen };
+        var shortcuts = new[] { blackout, returnShortcut, toolbox, spotlight, marker, markerClear, captureScreen };
         if (shortcuts.Any(shortcut => !GlobalHotkeyService.IsValidShortcut(shortcut)))
         {
             MessageBox.Show(this,
@@ -101,7 +168,7 @@ public partial class AppSettingsWindow : Window
             }
         if (hasDuplicateBuiltIn)
         {
-            MessageBox.Show(this, "黑场、返回导播台和工具快捷键不能相同。", "快捷键冲突", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, "黑场、返回导播台和工具箱快捷键不能相同。", "快捷键冲突", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         var duplicate = _sceneShortcuts.FirstOrDefault(shortcut =>
@@ -109,6 +176,14 @@ public partial class AppSettingsWindow : Window
         if (duplicate is not null)
         {
             MessageBox.Show(this, $"快捷键“{duplicate}”已绑定到场景，请先修改场景快捷键。", "快捷键冲突", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var markerColor = MarkerColorBox.Text.Trim();
+        if (!IsValidColor(markerColor))
+        {
+            MessageBox.Show(this, "画笔颜色格式无效。请使用 #RRGGBB 或 #AARRGGBB，例如 #FFFF4500。",
+                "画笔颜色无效", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -121,8 +196,15 @@ public partial class AppSettingsWindow : Window
             ToolboxShortcut = toolbox,
             SpotlightShortcut = spotlight,
             MarkerShortcut = marker,
+            MarkerClearShortcut = markerClear,
             CaptureScreenShortcut = captureScreen,
-            PresentationMonitorDeviceName = (DisplayList.SelectedItem as DisplayInfo)?.DeviceName ?? string.Empty
+            PresentationMonitorDeviceName = (DisplayList.SelectedItem as DisplayInfo)?.DeviceName ?? string.Empty,
+            SpotlightRadius = Math.Round(SpotlightRadiusSlider.Value),
+            SpotlightDimOpacity = Math.Round(SpotlightDimSlider.Value, 2),
+            MarkerColor = markerColor.ToUpperInvariant(),
+            MarkerThickness = Math.Round(MarkerThicknessSlider.Value),
+            MarkerTemporarySeconds = Math.Round(MarkerTempSlider.Value, 1),
+            ScreenshotFolder = ScreenshotFolderBox.Text.Trim()
         };
         DialogResult = true;
     }

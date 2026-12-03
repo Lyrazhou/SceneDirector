@@ -1,6 +1,7 @@
 using System.IO;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using SceneDirector.Models;
 
 namespace SceneDirector.Services;
@@ -124,6 +125,13 @@ public sealed class SceneStore
         else
             transitionSeconds = Math.Clamp(transitionSeconds, 0, 30);
 
+        var spotlightRadius = double.IsFinite(settings.SpotlightRadius) ? Math.Clamp(settings.SpotlightRadius, 40, 800) : 160;
+        var spotlightDim = double.IsFinite(settings.SpotlightDimOpacity) ? Math.Clamp(settings.SpotlightDimOpacity, 0.15, 0.95) : 0.75;
+        var markerThickness = double.IsFinite(settings.MarkerThickness) ? Math.Clamp(settings.MarkerThickness, 1, 30) : 6;
+        var markerTemporarySeconds = double.IsFinite(settings.MarkerTemporarySeconds)
+            ? Math.Clamp(settings.MarkerTemporarySeconds, 0, 30)
+            : 3;
+
         return new AppSettings
         {
             SafeBackgroundPath = settings.SafeBackgroundPath ?? string.Empty,
@@ -133,9 +141,25 @@ public sealed class SceneStore
             ToolboxShortcut = string.IsNullOrWhiteSpace(settings.ToolboxShortcut) ? "Ctrl + Shift + T" : settings.ToolboxShortcut,
             SpotlightShortcut = string.IsNullOrWhiteSpace(settings.SpotlightShortcut) ? "Ctrl + Shift + L" : settings.SpotlightShortcut,
             MarkerShortcut = string.IsNullOrWhiteSpace(settings.MarkerShortcut) ? "Ctrl + Shift + M" : settings.MarkerShortcut,
+            MarkerClearShortcut = string.IsNullOrWhiteSpace(settings.MarkerClearShortcut) ? "Ctrl + Shift + C" : settings.MarkerClearShortcut,
             CaptureScreenShortcut = string.IsNullOrWhiteSpace(settings.CaptureScreenShortcut) ? "Ctrl + Shift + S" : settings.CaptureScreenShortcut,
-            PresentationMonitorDeviceName = settings.PresentationMonitorDeviceName ?? string.Empty
+            PresentationMonitorDeviceName = settings.PresentationMonitorDeviceName ?? string.Empty,
+            SpotlightRadius = spotlightRadius,
+            SpotlightDimOpacity = spotlightDim,
+            MarkerColor = NormalizeMarkerColor(settings.MarkerColor),
+            MarkerThickness = markerThickness,
+            MarkerTemporarySeconds = markerTemporarySeconds,
+            ScreenshotFolder = settings.ScreenshotFolder ?? string.Empty
         };
+    }
+
+    private static string NormalizeMarkerColor(string? color)
+    {
+        if (string.IsNullOrWhiteSpace(color)) return "#FFFF4500";
+        var trimmed = color.Trim();
+        return Regex.IsMatch(trimmed, "^#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
+            ? trimmed.ToUpperInvariant()
+            : "#FFFF4500";
     }
 
     private static List<SceneDefinition> NormalizeScenes(IEnumerable<SceneDefinition>? scenes)

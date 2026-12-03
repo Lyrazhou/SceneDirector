@@ -3,14 +3,19 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+using System.Windows.Threading;
 using LibVLCSharp.Shared;
 using LibVLCSharp.WPF;
 using Microsoft.Win32;
 using SceneDirector.Models;
 using SceneDirector.Services;
+using MediaPlayer = LibVLCSharp.Shared.MediaPlayer;
 using MessageBox = System.Windows.MessageBox;
 using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
+using Path = System.IO.Path;
 using SaveFileDialog = Microsoft.Win32.SaveFileDialog;
 using WpfHorizontalAlignment = System.Windows.HorizontalAlignment;
 using WpfVerticalAlignment = System.Windows.VerticalAlignment;
@@ -37,6 +42,12 @@ public partial class MainWindow : Window
     private bool _isBlackout;
     private bool _spotlightEnabled;
     private bool _markerEnabled;
+    private readonly DispatcherTimer _spotlightTimer;
+    private readonly DispatcherTimer _markerTimer;
+    private readonly List<(Polyline Stroke, DateTime ExpiresAt)> _temporaryStrokes = [];
+    private Polyline? _activeMarkerStroke;
+    private MouseButton? _activeMarkerButton;
+    private bool _activeMarkerPermanent;
     private PresentationWindow? _presentationWindow;
     private bool _isReturningFromPresentation;
     private readonly List<SceneDefinition> _scenes =
@@ -58,6 +69,10 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _libVlc = new LibVLC("--no-video-title-show", "--quiet");
+        _spotlightTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
+        _spotlightTimer.Tick += (_, _) => UpdateSpotlightVisual();
+        _markerTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _markerTimer.Tick += (_, _) => ExpireTemporaryStrokes();
         var savedScenes = _sceneStore.LoadOrCreate(_scenes);
         _scenes.Clear();
         _scenes.AddRange(savedScenes);
@@ -86,6 +101,7 @@ public partial class MainWindow : Window
         bindings.Add((_appSettings.ToolboxShortcut, () => Dispatcher.BeginInvoke(new Action(ToggleToolbox))));
         bindings.Add((_appSettings.SpotlightShortcut, () => Dispatcher.BeginInvoke(new Action(ToggleSpotlight))));
         bindings.Add((_appSettings.MarkerShortcut, () => Dispatcher.BeginInvoke(new Action(ToggleMarker))));
+        bindings.Add((_appSettings.MarkerClearShortcut, () => Dispatcher.BeginInvoke(new Action(ClearMarkerStrokes))));
         bindings.Add((_appSettings.CaptureScreenShortcut, () => Dispatcher.BeginInvoke(new Action(CaptureScreen))));
         foreach (var scene in _scenes)
         {
@@ -109,6 +125,7 @@ public partial class MainWindow : Window
         _appSettings = settings;
         UpdateShortcutTooltips();
         RegisterHotkeys();
+        if (_spotlightEnabled) UpdateSpotlightVisual();
         if (_hotkeyRegistrationFailures.Count > 0)
         {
             var failed = string.Join("、", _hotkeyRegistrationFailures);
@@ -217,6 +234,8 @@ public partial class MainWindow : Window
         PresentationHint.Text = $"按 {_appSettings.ReturnToDirectorShortcut} 返回导播台";
         PresentationSpotlightButton.ToolTip = $"聚光灯：{_appSettings.SpotlightShortcut}";
         PresentationMarkerButton.ToolTip = $"记号笔：{_appSettings.MarkerShortcut}";
+        ClearMarkerButton.ToolTip = $"清除全部标记：{_appSettings.MarkerClearShortcut}";
+        PresentationClearMarkerButton.ToolTip = $"清除全部标记：{_appSettings.MarkerClearShortcut}";
         PresentationCaptureButton.ToolTip = $"截屏：{_appSettings.CaptureScreenShortcut}";
         PresentationBlackoutFallbackButton.ToolTip = $"快捷键 {_appSettings.BlackoutShortcut} 注册失败时的备用黑场按钮";
         PresentationReturnFallbackButton.ToolTip = $"快捷键 {_appSettings.ReturnToDirectorShortcut} 注册失败时的备用返回按钮";
@@ -285,10 +304,11 @@ public partial class MainWindow : Window
             MessageBox.Show(this, $"快捷键“{updated.Shortcut}”已绑定到场景“{duplicate.Name}”，请使用其他快捷键。", "快捷键重复", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
-        if (GlobalHotkeyService.AreEquivalent(updated.Shortcut, _appSettings.BlackoutShortcut) ||
-            GlobalHotkeyService.AreEquivalent(updated.Shortcut, _appSettings.ReturnToDirectorShortcut))
+        var utility = BuildUtilityShortcutBindings(_appSettings)
+            .FirstOrDefault(item => GlobalHotkeyService.AreEquivalent(item.Shortcut, updated.Shortcut));
+        if (utility.Shortcut is not null)
         {
-            MessageBox.Show(this, "该快捷键已用于黑场或返回导播台，请选择其他组合键。", "快捷键重复", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, $"该快捷键已用于“{utility.Owner}”，请选择其他组合键。", "快捷键重复", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -401,30 +421,24 @@ public partial class MainWindow : Window
         }
     }
 
+    private static List<(string Shortcut, string Owner)> BuildUtilityShortcutBindings(AppSettings settings) =>
+    [
+        (settings.BlackoutShortcut, "黑场"),
+        (settings.ReturnToDirectorShortcut, "返回导播台"),
+        (settings.ToolboxShortcut, "呼出工具栏"),
+        (settings.SpotlightShortcut, "聚光灯"),
+        (settings.MarkerShortcut, "记号笔"),
+        (settings.MarkerClearShortcut, "清除标记"),
+        (settings.CaptureScreenShortcut, "截屏")
+    ];
+
     private static void ValidateProfileHotkeys(IReadOnlyList<SceneDefinition> scenes, AppSettings settings)
     {
-        if (!GlobalHotkeyService.IsValidShortcut(settings.BlackoutShortcut))
-            throw new InvalidDataException($"Profile 中的黑场快捷键无效：{settings.BlackoutShortcut}");
-        if (!GlobalHotkeyService.IsValidShortcut(settings.ReturnToDirectorShortcut))
-            throw new InvalidDataException($"Profile 中的返回导播台快捷键无效：{settings.ReturnToDirectorShortcut}");
-
-        var utilityShortcuts = new List<(string Shortcut, string Owner)>
-        {
-            (settings.ToolboxShortcut, "呼出工具栏"),
-            (settings.SpotlightShortcut, "聚光灯"),
-            (settings.MarkerShortcut, "记号笔"),
-            (settings.CaptureScreenShortcut, "截屏")
-        };
-        foreach (var utility in utilityShortcuts)
+        var used = BuildUtilityShortcutBindings(settings);
+        foreach (var utility in used)
             if (!GlobalHotkeyService.IsValidShortcut(utility.Shortcut))
                 throw new InvalidDataException($"Profile 中的{utility.Owner}快捷键无效：{utility.Shortcut}");
 
-        var used = new List<(string Shortcut, string Owner)>
-        {
-            (settings.BlackoutShortcut, "黑场"),
-            (settings.ReturnToDirectorShortcut, "返回导播台")
-        };
-        used.AddRange(utilityShortcuts);
         for (var i = 0; i < used.Count; i++)
         for (var j = i + 1; j < used.Count; j++)
             if (GlobalHotkeyService.AreEquivalent(used[i].Shortcut, used[j].Shortcut))
@@ -449,13 +463,17 @@ public partial class MainWindow : Window
         _spotlightEnabled = false;
         _markerEnabled = false;
         PresentationToolboxPopup.IsOpen = false;
-        SpotlightEllipse.Visibility = Visibility.Collapsed;
+        _spotlightTimer.Stop();
+        SpotlightLayer.Visibility = Visibility.Collapsed;
+        SpotlightDimPath.Data = null;
+        _markerTimer.Stop();
+        _temporaryStrokes.Clear();
+        _activeMarkerStroke = null;
+        _activeMarkerButton = null;
         MarkerCanvas.Visibility = Visibility.Collapsed;
         MarkerCanvas.IsHitTestVisible = false;
-        SpotlightButton.Content = "聚光灯";
-        MarkerButton.Content = "记号笔";
-        PresentationSpotlightButton.Content = "聚光灯";
-        PresentationMarkerButton.Content = "记号笔";
+        MarkerCanvas.Children.Clear();
+        UpdateToolButtonLabels();
 
         _presentationWindow = new PresentationWindow { Owner = this, Topmost = true };
         _presentationWindow.OutputClosed += PresentationWindow_OnClosed;
@@ -493,14 +511,22 @@ public partial class MainWindow : Window
         BlackoutOverlay.Visibility = Visibility.Collapsed;
         _spotlightEnabled = false;
         _markerEnabled = false;
-        SpotlightEllipse.Visibility = Visibility.Collapsed;
+        _spotlightTimer.Stop();
+        SpotlightLayer.Visibility = Visibility.Collapsed;
+        SpotlightDimPath.Data = null;
+        _markerTimer.Stop();
+        _temporaryStrokes.Clear();
+        _activeMarkerStroke = null;
+        _activeMarkerButton = null;
         MarkerCanvas.Visibility = Visibility.Collapsed;
         MarkerCanvas.IsHitTestVisible = false;
-        MarkerCanvas.Strokes.Clear();
+        MarkerCanvas.Children.Clear();
+        UpdateToolButtonLabels();
 
         _isReturningFromPresentation = true;
         if (_presentationWindow is not null)
         {
+            FullscreenWindowService.SetClickThrough(_presentationWindow, false);
             _presentationWindow.OutputHost.Children.Remove(MediaFrame);
             _presentationWindow.OutputHost.Children.Remove(PresentationOverlay);
             _presentationWindow.OutputHost.Children.Remove(BlackoutOverlay);
@@ -556,10 +582,52 @@ public partial class MainWindow : Window
             return;
         }
         _spotlightEnabled = !_spotlightEnabled;
-        SpotlightEllipse.Visibility = _spotlightEnabled ? Visibility.Visible : Visibility.Collapsed;
-        SpotlightButton.Content = _spotlightEnabled ? "关闭聚光灯" : "聚光灯";
-        PresentationSpotlightButton.Content = SpotlightButton.Content;
-        StatusText.Text = _spotlightEnabled ? "聚光灯已开启：移动鼠标定位" : "聚光灯已关闭";
+        if (_spotlightEnabled)
+        {
+            SpotlightLayer.Visibility = Visibility.Visible;
+            UpdateSpotlightVisual();
+            _spotlightTimer.Start();
+        }
+        else
+        {
+            _spotlightTimer.Stop();
+            SpotlightLayer.Visibility = Visibility.Collapsed;
+            SpotlightDimPath.Data = null;
+        }
+        UpdateToolButtonLabels();
+        StatusText.Text = _spotlightEnabled
+            ? $"聚光灯已开启：按住鼠标左键显示 {Math.Round(_appSettings.SpotlightRadius)} 像素亮区，背景调暗 {Math.Round(_appSettings.SpotlightDimOpacity * 100)}%"
+            : "聚光灯已关闭";
+    }
+
+    private void UpdateSpotlightVisual()
+    {
+        if (!_spotlightEnabled) return;
+        var width = PresentationOverlay.ActualWidth;
+        var height = PresentationOverlay.ActualHeight;
+        if (width < 1 || height < 1) return;
+
+        var bounds = new Rect(0, 0, width, height);
+        SpotlightDimPath.Opacity = Math.Clamp(_appSettings.SpotlightDimOpacity, 0.15, 0.95);
+        Geometry geometry = new RectangleGeometry(bounds);
+        if (NativeCursor.IsLeftButtonDown && NativeCursor.TryGetPosition(out var screenPoint))
+        {
+            try
+            {
+                var local = PresentationOverlay.PointFromScreen(screenPoint);
+                if (local.X >= 0 && local.Y >= 0 && local.X <= width && local.Y <= height)
+                {
+                    var radius = Math.Clamp(_appSettings.SpotlightRadius, 40, 800);
+                    geometry = new CombinedGeometry(GeometryCombineMode.Exclude,
+                        new RectangleGeometry(bounds), new EllipseGeometry(local, radius, radius));
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // 展示窗口尚未连接到屏幕时忽略本次绘制。
+            }
+        }
+        SpotlightDimPath.Data = geometry;
     }
 
     private void Marker_OnClick(object sender, RoutedEventArgs e)
@@ -575,17 +643,144 @@ public partial class MainWindow : Window
         _markerEnabled = !_markerEnabled;
         MarkerCanvas.Visibility = _markerEnabled ? Visibility.Visible : Visibility.Collapsed;
         MarkerCanvas.IsHitTestVisible = _markerEnabled;
-        MarkerButton.Content = _markerEnabled ? "关闭记号笔" : "记号笔";
-        PresentationMarkerButton.Content = MarkerButton.Content;
-        StatusText.Text = _markerEnabled ? "记号笔已开启：拖动鼠标绘制；再次点击关闭" : "记号笔已关闭";
+        MarkerCanvas.Cursor = _markerEnabled ? System.Windows.Input.Cursors.Cross : null;
+        if (_markerEnabled)
+        {
+            _markerTimer.Start();
+            PresentationOverlay.Focus();
+        }
+        else
+        {
+            FinishMarkerStroke();
+            _markerTimer.Stop();
+        }
+        UpdatePresentationInputMode();
+        UpdateToolButtonLabels();
+        StatusText.Text = _markerEnabled
+            ? $"记号笔已开启：左键临时标记（{Math.Round(_appSettings.MarkerTemporarySeconds, 1)} 秒后消失），右键永久标记"
+            : "记号笔已关闭";
     }
 
-    private void PresentationOverlay_OnMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    private void UpdateToolButtonLabels()
     {
-        if (!_spotlightEnabled) return;
-        var point = e.GetPosition(PresentationOverlay);
-        Canvas.SetLeft(SpotlightEllipse, point.X - SpotlightEllipse.Width / 2);
-        Canvas.SetTop(SpotlightEllipse, point.Y - SpotlightEllipse.Height / 2);
+        SpotlightButton.Content = _spotlightEnabled ? "关闭聚光灯" : "聚光灯";
+        PresentationSpotlightButton.Content = SpotlightButton.Content;
+        MarkerButton.Content = _markerEnabled ? "关闭记号笔" : "记号笔";
+        PresentationMarkerButton.Content = MarkerButton.Content;
+    }
+
+    private void ClearMarker_OnClick(object sender, RoutedEventArgs e) => ClearMarkerStrokes();
+
+    private void ClearMarkerStrokes()
+    {
+        if (_activeMarkerStroke is not null)
+        {
+            MarkerCanvas.Children.Remove(_activeMarkerStroke);
+            _activeMarkerStroke = null;
+            _activeMarkerButton = null;
+            if (MarkerCanvas.IsMouseCaptured) MarkerCanvas.ReleaseMouseCapture();
+        }
+        _temporaryStrokes.Clear();
+        MarkerCanvas.Children.Clear();
+        if (_isPresentationMode)
+            StatusText.Text = "已清除全部标记。";
+    }
+
+    private void MarkerCanvas_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!_markerEnabled) return;
+        if (_activeMarkerStroke is not null && _activeMarkerButton == MouseButton.Right) return;
+        BeginMarkerStroke(e.GetPosition(MarkerCanvas), e.RightButton == MouseButtonState.Pressed, MouseButton.Left);
+        e.Handled = true;
+    }
+
+    private void MarkerCanvas_OnMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!_markerEnabled) return;
+        if (_activeMarkerStroke is not null && _activeMarkerButton == MouseButton.Left)
+        {
+            // 左右键同时按下：当前线条升级为永久标记。
+            _activeMarkerPermanent = true;
+            e.Handled = true;
+            return;
+        }
+        BeginMarkerStroke(e.GetPosition(MarkerCanvas), true, MouseButton.Right);
+        e.Handled = true;
+    }
+
+    private void MarkerCanvas_OnMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (_activeMarkerStroke is null) return;
+        var point = e.GetPosition(MarkerCanvas);
+        var last = _activeMarkerStroke.Points[^1];
+        if (Math.Abs(point.X - last.X) < 2 && Math.Abs(point.Y - last.Y) < 2) return;
+        _activeMarkerStroke.Points.Add(point);
+    }
+
+    private void MarkerCanvas_OnMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_activeMarkerButton == MouseButton.Left) FinishMarkerStroke();
+    }
+
+    private void MarkerCanvas_OnMouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_activeMarkerButton == MouseButton.Right) FinishMarkerStroke();
+    }
+
+    private void BeginMarkerStroke(System.Windows.Point point, bool permanent, MouseButton button)
+    {
+        FinishMarkerStroke();
+        var brush = new SolidColorBrush(ParseMarkerColor());
+        brush.Freeze();
+        _activeMarkerStroke = new Polyline
+        {
+            Stroke = brush,
+            StrokeThickness = Math.Clamp(_appSettings.MarkerThickness, 1, 30),
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+            IsHitTestVisible = false
+        };
+        _activeMarkerStroke.Points.Add(point);
+        _activeMarkerPermanent = permanent;
+        _activeMarkerButton = button;
+        MarkerCanvas.Children.Add(_activeMarkerStroke);
+        MarkerCanvas.CaptureMouse();
+    }
+
+    private void FinishMarkerStroke()
+    {
+        if (_activeMarkerStroke is null) return;
+        var stroke = _activeMarkerStroke;
+        _activeMarkerStroke = null;
+        _activeMarkerButton = null;
+        if (MarkerCanvas.IsMouseCaptured) MarkerCanvas.ReleaseMouseCapture();
+        if (_activeMarkerPermanent || _appSettings.MarkerTemporarySeconds <= 0) return;
+        _temporaryStrokes.Add((stroke, DateTime.UtcNow.AddSeconds(_appSettings.MarkerTemporarySeconds)));
+    }
+
+    private void ExpireTemporaryStrokes()
+    {
+        if (_temporaryStrokes.Count == 0) return;
+        var now = DateTime.UtcNow;
+        for (var i = _temporaryStrokes.Count - 1; i >= 0; i--)
+        {
+            if (_temporaryStrokes[i].ExpiresAt > now) continue;
+            MarkerCanvas.Children.Remove(_temporaryStrokes[i].Stroke);
+            _temporaryStrokes.RemoveAt(i);
+        }
+    }
+
+    private System.Windows.Media.Color ParseMarkerColor()
+    {
+        try
+        {
+            if (System.Windows.Media.ColorConverter.ConvertFromString(_appSettings.MarkerColor) is System.Windows.Media.Color color)
+                return color;
+        }
+        catch (FormatException) { }
+        catch (NotSupportedException) { }
+        return System.Windows.Media.Colors.OrangeRed;
     }
 
     private void CaptureScreen_OnClick(object sender, RoutedEventArgs e)
@@ -604,11 +799,14 @@ public partial class MainWindow : Window
                 StatusText.Text = "没有检测到可截图的显示器。";
                 return;
             }
-            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "SceneDirector");
+            var folder = string.IsNullOrWhiteSpace(_appSettings.ScreenshotFolder)
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "SceneDirector")
+                : _appSettings.ScreenshotFolder;
+            Directory.CreateDirectory(folder);
             var file = ScreenCaptureService.Capture(display, folder);
             StatusText.Text = $"截图已保存：{file}";
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             StatusText.Text = $"截图失败：{ex.Message}";
         }
@@ -626,12 +824,14 @@ public partial class MainWindow : Window
             }
             StopAllInternalMedia();
             BlackoutOverlay.Visibility = Visibility.Visible;
+            UpdatePresentationInputMode();
             StatusText.Text = $"黑场输出中 · {_appSettings.BlackoutShortcut} 或场景快捷键恢复";
             return;
         }
 
         _isBlackout = false;
         BlackoutOverlay.Visibility = Visibility.Collapsed;
+        UpdatePresentationInputMode();
         RestoreSceneAfterBlackout();
     }
 
@@ -731,6 +931,14 @@ public partial class MainWindow : Window
         var isExternalWindow = scene?.SourceKind == SceneSourceKind.ExternalWindow;
         _presentationWindow.Topmost = true;
         MediaFrame.Visibility = isExternalWindow ? Visibility.Collapsed : Visibility.Visible;
+        UpdatePresentationInputMode();
+    }
+
+    private void UpdatePresentationInputMode()
+    {
+        if (_presentationWindow is null) return;
+        var isExternalWindow = _activeVisualScene?.SourceKind == SceneSourceKind.ExternalWindow;
+        FullscreenWindowService.SetClickThrough(_presentationWindow, isExternalWindow && !_markerEnabled && !_isBlackout);
     }
 
     private async void ShowSceneTitle(SceneDefinition scene, int sequence)

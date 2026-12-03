@@ -11,9 +11,24 @@ public static class FullscreenWindowService
     private const uint SwpNoOwnerZOrder = 0x0200;
     private const uint SwpFrameChanged = 0x0020;
     private const uint SwpShowWindow = 0x0040;
+    private const int GwlExStyle = -20;
+    private const int WsExTransparent = 0x00000020;
     private static readonly IntPtr HwndTopmost = new(-1);
 
     public static bool CoverCurrentMonitor(Window window) => CoverMonitor(window, null);
+
+    /// <summary>
+    /// 设置展示窗口是否鼠标穿透。外部应用场景下开启，使点击直接落到外部窗口；
+    /// 使用记号笔时关闭，让透明覆盖层可以接收绘制输入。
+    /// </summary>
+    public static void SetClickThrough(Window window, bool enabled)
+    {
+        var handle = new WindowInteropHelper(window).Handle;
+        if (handle == IntPtr.Zero) return;
+        var style = GetWindowLong(handle, GwlExStyle);
+        var updated = enabled ? style | WsExTransparent : style & ~WsExTransparent;
+        if (updated != style) SetWindowLong(handle, GwlExStyle, updated);
+    }
 
     public static IReadOnlyList<DisplayInfo> ListDisplays()
     {
@@ -98,4 +113,10 @@ public static class FullscreenWindowService
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowLong(IntPtr hwnd, int index);
+
+    [DllImport("user32.dll")]
+    private static extern int SetWindowLong(IntPtr hwnd, int index, int newStyle);
 }
