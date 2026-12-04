@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -12,6 +13,8 @@ using LibVLCSharp.WPF;
 using Microsoft.Win32;
 using SceneDirector.Models;
 using SceneDirector.Services;
+using Brush = System.Windows.Media.Brush;
+using Color = System.Windows.Media.Color;
 using MediaPlayer = LibVLCSharp.Shared.MediaPlayer;
 using MessageBox = System.Windows.MessageBox;
 using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
@@ -62,6 +65,23 @@ public partial class MainWindow : Window
     private PresentationWindow? _presentationWindow;
     private OverlayWindow? _overlayWindow;
     private bool _isReturningFromPresentation;
+    private bool _editorOpen;
+    private string? _pendingPvwFollowSceneId;
+    private SceneDefinition? _pendingActivationScene;
+    private TimeSpan? _pvwDuration;
+    private CancellationTokenSource? _thumbnailLoadCts;
+
+    private static readonly Brush LabelBrush = FrozenBrush(0x7E, 0x93, 0xA8);
+    private static readonly Brush ValueBrush = FrozenBrush(0xDC, 0xE8, 0xF3);
+    private static readonly Brush YellowBrush = FrozenBrush(0xFF, 0xD1, 0x66);
+    private static readonly Brush CyanBrush = FrozenBrush(0x4F, 0xD1, 0xC5);
+    private static readonly Brush PurpleBrush = FrozenBrush(0xC7, 0x92, 0xEA);
+    private static readonly Brush OrangeBrush = FrozenBrush(0xFF, 0xA9, 0x4D);
+    private static readonly Brush GreenBrush = FrozenBrush(0x3D, 0xDC, 0x97);
+    private static readonly Brush RedBrush = FrozenBrush(0xFF, 0x6B, 0x6B);
+    private static readonly Brush LoadNormalBrush = FrozenBrush(0x3D, 0xDC, 0x97);
+    private static readonly Brush LoadWarningBrush = FrozenBrush(0xFF, 0xB0, 0x20);
+    private static readonly Brush LoadCriticalBrush = FrozenBrush(0xFF, 0x45, 0x3A);
     private readonly List<SceneDefinition> _scenes =
     [
         new("ppt-a", "PPT-A", "Ctrl + Shift + F1", SceneSourceKind.ExternalWindow, "PowerPoint 窗口", "切换到已打开的 PPT-A"),
@@ -80,6 +100,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        WindowState = WindowState.Maximized;
         _libVlc = new LibVLC("--no-video-title-show", "--quiet");
         _spotlightTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
         _spotlightTimer.Tick += (_, _) => UpdateSpotlightVisual();
@@ -95,8 +116,11 @@ public partial class MainWindow : Window
         LoadSafeBackground();
         UpdateShortcutTooltips();
         SceneList.ItemsSource = _scenes;
+        SceneCountText.Text = $"{_scenes.Count} 条节目";
+        SceneEmptyHint.Visibility = _scenes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         _hotkeys = new GlobalHotkeyService(this);
         if (_scenes.Count > 0) SceneList.SelectedIndex = 0;
+        _ = LoadSceneThumbnailsAsync();
         RegisterHotkeys();
         _systemMonitor.Refresh();
         _uiTimer.Start();
@@ -214,6 +238,123 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ClearAll_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (_isPresentationMode)
+        {
+            StatusText.Text = "演播进行中，无法清除所有节目。请先结束演播。";
+            return;
+        }
+        if (MessageBox.Show(this,
+                "将清空所有节目与快捷键，并新建一套空白演播方案。\n\n全局设置（保底图、演示设置、显示器选择等）会保留。\n清除前会自动备份当前方案。\n\n是否继续？",
+                "清除所有", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            return;
+
+        try
+        {
+            var backupFolder = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "SceneDirector", "backups");
+            Directory.CreateDirectory(backupFolder);
+            var backupPath = Path.Combine(backupFolder, $"profile-{DateTime.Now:yyyyMMdd-HHmmss}.sdp");
+            _sceneStore.ExportProfile(backupPath, $"自动备份 {DateTime.Now:yyyy-MM-dd HH:mm:ss}", _scenes, _appSettings);
+
+            _thumbnailLoadCts?.Cancel();
+            StopAllInternalMedia();
+            HideTextOverlay();
+            _isBlackout = false;
+            BlackoutOverlay.Visibility = Visibility.Collapsed;
+            TitleOverlay.Visibility = Visibility.Collapsed;
+            PresentationTitleOverlay.Visibility = Visibility.Collapsed;
+            _scenes.Clear();
+            _pvwScene = null;
+            _currentScene = null;
+            _activeVisualScene = null;
+            _activeAudioScene = null;
+            _sceneHiddenForTransition = null;
+            _pendingActivationScene = null;
+            _pendingPvwFollowSceneId = null;
+            _pvwDuration = null;
+            RefreshSceneList(-1);
+            RegisterHotkeys();
+            SaveConfiguration();
+            UpdatePgmPanel();
+            StatusText.Text = $"已清除所有节目，全局设置保留。备份文件：{backupPath}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException or NotSupportedException)
+        {
+            MessageBox.Show(this, $"清除所有失败：{ex.Message}", "清除失败", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void PvwEdit_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (_pvwScene is null)
+        {
+            StatusText.Text = "PVW 为空：请先点击左侧节目条。";
+            return;
+        }
+        EditScene(_pvwScene);
+    }
+
+    private void PgmPause_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (_activeAudioScene is not null && _audioPlayer is not null)
+        {
+            PgmAudioPause_OnClick(sender, e);
+            return;
+        }
+        if (_activeVisualScene is { IsVideoScene: true } video && _videoPlayers.TryGetValue(video.Id, out var playback))
+        {
+            if (playback.Player.IsPlaying) playback.Player.Pause();
+            else playback.Player.Play();
+            StatusText.Text = playback.Player.IsPlaying ? $"视频继续：{video.Name}" : $"视频暂停：{video.Name}";
+            return;
+        }
+        StatusText.Text = "PGM 当前没有可暂停的媒体。";
+    }
+
+    private void PgmStop_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (_activeAudioScene is not null)
+        {
+            PgmAudioStop_OnClick(sender, e);
+            return;
+        }
+        if (_activeVisualScene is { IsVideoScene: true } video && _videoPlayers.TryGetValue(video.Id, out var playback))
+        {
+            StopAndRemoveVideo(video.Id, playback);
+            _activeVisualScene = null;
+            ShowSafeBackground();
+            UpdatePgmPanel();
+            StatusText.Text = $"视频已停止：{video.Name}";
+            return;
+        }
+        StatusText.Text = "PGM 当前没有可停止的媒体。";
+    }
+
+    private void PgmRewind_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (_activeAudioScene is not null && _audioPlayer is not null)
+        {
+            PgmAudioRewind_OnClick(sender, e);
+            return;
+        }
+        if (_activeVisualScene is { IsVideoScene: true } video && _videoPlayers.TryGetValue(video.Id, out var playback))
+        {
+            if (playback.Player.IsPlaying)
+                playback.Player.Time = 0;
+            else
+            {
+                playback.Player.Play();
+                playback.Player.Pause();
+            }
+            StatusText.Text = $"视频已回到初始帧：{video.Name}";
+            return;
+        }
+        StatusText.Text = "PGM 当前没有可回起点的媒体。";
+    }
+
     private void LoadSafeBackground()
     {
         try
@@ -311,73 +452,122 @@ public partial class MainWindow : Window
         }
 
         var editor = new SceneEditorWindow(scene, _scenes) { Owner = this };
-        if (editor.ShowDialog() != true) return;
-
-        if (editor.DeleteRequested && editor.OriginalSceneId is { } deleteId)
+        _editorOpen = true;
+        try
         {
-            var deleteIndex = _scenes.FindIndex(item => item.Id == deleteId);
-            if (deleteIndex < 0) return;
-            ReleaseSceneRuntime(_scenes[deleteIndex]);
-            _scenes.RemoveAt(deleteIndex);
-            RefreshSceneList(Math.Min(deleteIndex, _scenes.Count - 1));
+            if (editor.ShowDialog() != true) return;
+
+            if (editor.DeleteRequested && editor.OriginalSceneId is { } deleteId)
+            {
+                var deleteIndex = _scenes.FindIndex(item => item.Id == deleteId);
+                if (deleteIndex < 0) return;
+                var target = _scenes[deleteIndex];
+                if (IsSceneOnAir(target))
+                {
+                    MessageBox.Show(this,
+                        "该节目在编辑期间已被推入 PGM 或正在转场，不能删除。请先停止或切换节目后再试。",
+                        "节目正在播出", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                ReleaseSceneRuntime(target);
+                _scenes.RemoveAt(deleteIndex);
+                ClearDanglingNextScenes(deleteId);
+                RefreshSceneList(Math.Min(deleteIndex, _scenes.Count - 1));
+                RegisterHotkeys();
+                SaveConfiguration();
+                StatusText.Text = "已删除快捷键及对应场景，并清理指向它的下一场景引用。";
+                return;
+            }
+
+            if (editor.Result is not SceneDefinition updated) return;
+            if (!ValidateNextScene(updated)) return;
+            var duplicate = _scenes.FirstOrDefault(item =>
+                item.Id != editor.OriginalSceneId &&
+                GlobalHotkeyService.AreEquivalent(item.Shortcut, updated.Shortcut));
+            if (duplicate is not null)
+            {
+                MessageBox.Show(this, $"快捷键“{updated.Shortcut}”已绑定到场景“{duplicate.Name}”，请使用其他快捷键。", "快捷键重复", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            var utility = BuildUtilityShortcutBindings(_appSettings)
+                .FirstOrDefault(item => GlobalHotkeyService.AreEquivalent(item.Shortcut, updated.Shortcut));
+            if (utility.Shortcut is not null)
+            {
+                MessageBox.Show(this, $"该快捷键已用于“{utility.Owner}”，请选择其他组合键。", "快捷键重复", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            var existingIndex = editor.OriginalSceneId is null ? -1 : _scenes.FindIndex(item => item.Id == editor.OriginalSceneId);
+            if (existingIndex >= 0)
+            {
+                var previous = _scenes[existingIndex];
+                if (IsSceneOnAir(previous))
+                {
+                    MessageBox.Show(this,
+                        "该节目在编辑期间已被推入 PGM 或正在转场，保存会中断演出，因此本次修改未保存。请先停止或切换节目后再试。",
+                        "节目正在播出", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                var sameSource = previous.SourceKind == updated.SourceKind &&
+                                 string.Equals(previous.Source, updated.Source, StringComparison.OrdinalIgnoreCase);
+                if (!sameSource)
+                    ReleaseSceneRuntime(previous);
+                if (sameSource)
+                    updated.Thumbnail = previous.Thumbnail;
+                _scenes[existingIndex] = updated;
+                if (!sameSource) _ = LoadSceneThumbnailAsync(updated);
+            }
+            else
+            {
+                _scenes.Add(updated);
+                existingIndex = _scenes.Count - 1;
+                _ = LoadSceneThumbnailAsync(updated);
+            }
+
+            RefreshSceneList(existingIndex);
             RegisterHotkeys();
             SaveConfiguration();
-            StatusText.Text = "已删除快捷键及对应场景。";
-            return;
+            if (_pvwScene?.Id == updated.Id) PreviewScene(updated);
+            StatusText.Text = editor.OriginalSceneId is null
+                ? $"已创建快捷键：{updated.Shortcut} · {updated.Name}"
+                : $"快捷键场景已更新：{updated.Shortcut} · {updated.Name}";
         }
+        finally
+        {
+            _editorOpen = false;
+            ApplyPendingPvwFollow();
+        }
+    }
 
-        if (editor.Result is not SceneDefinition updated) return;
-        if (!ValidateNextScene(updated)) return;
-        var duplicate = _scenes.FirstOrDefault(item =>
-            item.Id != editor.OriginalSceneId &&
-            GlobalHotkeyService.AreEquivalent(item.Shortcut, updated.Shortcut));
-        if (duplicate is not null)
+    private void ClearDanglingNextScenes(string deletedId)
+    {
+        for (var i = 0; i < _scenes.Count; i++)
         {
-            MessageBox.Show(this, $"快捷键“{updated.Shortcut}”已绑定到场景“{duplicate.Name}”，请使用其他快捷键。", "快捷键重复", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            if (!string.Equals(_scenes[i].NextSceneId, deletedId, StringComparison.OrdinalIgnoreCase)) continue;
+            _scenes[i] = _scenes[i] with { NextSceneId = string.Empty, AutoAdvance = false };
         }
-        var utility = BuildUtilityShortcutBindings(_appSettings)
-            .FirstOrDefault(item => GlobalHotkeyService.AreEquivalent(item.Shortcut, updated.Shortcut));
-        if (utility.Shortcut is not null)
-        {
-            MessageBox.Show(this, $"该快捷键已用于“{utility.Owner}”，请选择其他组合键。", "快捷键重复", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
-        var existingIndex = editor.OriginalSceneId is null ? -1 : _scenes.FindIndex(item => item.Id == editor.OriginalSceneId);
-        if (existingIndex >= 0)
-        {
-            var previous = _scenes[existingIndex];
-            if (previous.SourceKind != updated.SourceKind || !string.Equals(previous.Source, updated.Source, StringComparison.OrdinalIgnoreCase))
-                ReleaseSceneRuntime(previous);
-            _scenes[existingIndex] = updated;
-        }
-        else
-        {
-            _scenes.Add(updated);
-            existingIndex = _scenes.Count - 1;
-        }
-
-        RefreshSceneList(existingIndex);
-        RegisterHotkeys();
-        SaveConfiguration();
-        if (_pvwScene?.Id == updated.Id) PreviewScene(updated);
-        StatusText.Text = editor.OriginalSceneId is null
-            ? $"已创建快捷键：{updated.Shortcut} · {updated.Name}"
-            : $"快捷键场景已更新：{updated.Shortcut} · {updated.Name}";
     }
 
     private void RefreshSceneList(int selectedIndex)
     {
         SceneList.ItemsSource = null;
         SceneList.ItemsSource = _scenes;
+        SceneCountText.Text = $"{_scenes.Count} 条节目";
+        SceneEmptyHint.Visibility = _scenes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (_scenes.Count == 0)
         {
+            ++_pvwThumbnailSequence;
             _pvwScene = null;
+            _pvwDuration = null;
             PvwSceneTitle.Text = "尚未选择节目";
             PvwSceneMeta.Text = string.Empty;
             PvwSceneInfo.Text = string.Empty;
             PvwTitleText.Text = string.Empty;
+            PvwThumbnail.Source = null;
+            PvwThumbnail.Visibility = Visibility.Collapsed;
+            PvwTextPreview.Visibility = Visibility.Collapsed;
+            PvwPlaceholderText.Text = "点击左侧节目条预监";
+            PvwPlaceholderText.Visibility = Visibility.Visible;
             return;
         }
         SceneList.SelectedIndex = Math.Clamp(selectedIndex, 0, _scenes.Count - 1);
@@ -495,9 +685,18 @@ public partial class MainWindow : Window
 
     private void StartPresentation_OnClick(object sender, RoutedEventArgs e)
     {
-        if (_isPresentationMode) return;
+        if (_isPresentationMode)
+        {
+            if (MessageBox.Show(this, "确定结束演播并返回导播台吗？\n\n通过快捷键返回时不会出现此确认。",
+                    "结束演播", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                return;
+            ReturnToDirector();
+            return;
+        }
         _isPresentationMode = true;
         _presentationStartedAt = DateTime.Now;
+        StartPresentationButton.Content = "演播结束！";
+        ClearAllButton.IsEnabled = false;
         _spotlightEnabled = false;
         _markerEnabled = false;
         PresentationToolboxPopup.IsOpen = false;
@@ -591,6 +790,8 @@ public partial class MainWindow : Window
         MediaFrame.Margin = new Thickness(0);
         MediaFrame.CornerRadius = new CornerRadius(8);
         MediaFrame.BorderThickness = new Thickness(1);
+        StartPresentationButton.Content = "演播开始！";
+        ClearAllButton.IsEnabled = true;
         Activate();
         UpdatePgmPanel();
         if (restoreAfterBlackout)
@@ -614,11 +815,12 @@ public partial class MainWindow : Window
     private void PreviewScene(SceneDefinition scene)
     {
         _pvwScene = scene;
+        _pvwDuration = null;
         PvwVolumeSlider.Value = scene.Volume;
         PvwSceneTitle.Text = scene.Name;
         PvwTitleText.Text = scene.IdLabel;
-        PvwSceneMeta.Text = $"{DescribeKind(scene)} · {scene.IdLabel} · {scene.Shortcut}";
-        PvwSceneInfo.Text = DescribeScene(scene);
+        SetPvwMeta(scene);
+        RefreshPvwInfo();
         PvwPlaceholderText.Visibility = Visibility.Collapsed;
         PvwThumbnail.Source = null;
         PvwThumbnail.Visibility = Visibility.Collapsed;
@@ -680,8 +882,152 @@ public partial class MainWindow : Window
     {
         var duration = await _thumbnailService.GetDurationAsync(scene.Source);
         if (sequence != _pvwThumbnailSequence || _pvwScene?.Id != scene.Id || duration is not { } value) return;
-        PvwSceneInfo.Text = DescribeScene(scene) + $"\n时长：{FormatClock(value)}";
+        _pvwDuration = value;
+        RefreshPvwInfo();
     }
+
+    private void SetPvwMeta(SceneDefinition scene)
+    {
+        PvwSceneMeta.Inlines.Clear();
+        PvwSceneMeta.Inlines.Add(new Run(DescribeKind(scene))
+        {
+            Foreground = KindBrush(scene.SourceKind),
+            FontWeight = FontWeights.SemiBold
+        });
+        PvwSceneMeta.Inlines.Add(new Run("  ·  ") { Foreground = LabelBrush });
+        PvwSceneMeta.Inlines.Add(new Run(scene.IdLabel) { Foreground = YellowBrush, FontWeight = FontWeights.SemiBold });
+        PvwSceneMeta.Inlines.Add(new Run("  ·  ") { Foreground = LabelBrush });
+        PvwSceneMeta.Inlines.Add(new Run(scene.Shortcut) { Foreground = CyanBrush });
+    }
+
+    private void RefreshPvwInfo()
+    {
+        PvwSceneInfo.Inlines.Clear();
+        var scene = _pvwScene;
+        if (scene is null) return;
+
+        AddInfoLine(PvwSceneInfo, "类型  ", DescribeKind(scene), KindBrush(scene.SourceKind));
+        switch (scene.SourceKind)
+        {
+            case SceneSourceKind.LocalMedia:
+                AddInfoLine(PvwSceneInfo, "文件  ", Shorten(scene.Source, 58), ValueBrush);
+                AddInfoLine(PvwSceneInfo, "时长  ", _pvwDuration is { } duration ? FormatClock(duration) : "读取中…", OrangeBrush);
+                AddInfoLine(PvwSceneInfo, "音量  ", $"{Math.Round(scene.Volume * 100)}%", ValueBrush);
+                break;
+            case SceneSourceKind.Image:
+                AddInfoLine(PvwSceneInfo, "图片  ", Shorten(scene.Source, 58), ValueBrush);
+                break;
+            case SceneSourceKind.Text:
+                AddInfoLine(PvwSceneInfo, "模式  ", scene.TextOverlay ? "叠加输出" : "独占全屏", PurpleBrush);
+                AddInfoLine(PvwSceneInfo, "格式  ", scene.TextMarkdown ? "Markdown" : "纯文本", CyanBrush);
+                AddInfoLine(PvwSceneInfo, "字号  ", $"{Math.Round(scene.TextFontSize)} px", OrangeBrush);
+                AddInfoLine(PvwSceneInfo, "颜色  ", scene.TextColor, ValueBrush);
+                break;
+            case SceneSourceKind.Url:
+                AddInfoLine(PvwSceneInfo, "网址  ", Shorten(scene.Source, 58), CyanBrush);
+                break;
+            case SceneSourceKind.ExternalWindow:
+                AddInfoLine(PvwSceneInfo, "窗口  ", Shorten(scene.Source, 58), ValueBrush);
+                break;
+            default:
+                AddInfoLine(PvwSceneInfo, "来源  ", Shorten(scene.Source, 58), ValueBrush);
+                break;
+        }
+
+        if (scene.AutoAdvance)
+        {
+            var next = ResolveNextScene(scene);
+            AddInfoLine(PvwSceneInfo, "下一场景  ",
+                next is null ? "未配置 / 引用失效" : $"{next.IdLabel} {next.Name}",
+                next is null ? RedBrush : GreenBrush);
+        }
+        AddInfoLine(PvwSceneInfo, "描述  ", Shorten(scene.Description, 58), LabelBrush);
+    }
+
+    private void RefreshPgmInfo()
+    {
+        PgmStatusMeta.Inlines.Clear();
+        PgmStatusDetail.Inlines.Clear();
+
+        if (_isBlackout)
+        {
+            PgmStatusTitle.Text = "黑场";
+            AddInfoLine(PgmStatusMeta, "状态  ", "输出保持黑场，演播模式未退出", RedBrush);
+            AddInfoLine(PgmStatusDetail, "恢复  ", $"按 {_appSettings.BlackoutShortcut} 或场景快捷键", YellowBrush);
+            return;
+        }
+
+        var visual = _activeVisualScene;
+        if (visual is null)
+        {
+            PgmStatusTitle.Text = "保底画面";
+            AddInfoLine(PgmStatusMeta, "类型  ", "常驻安全底图", GreenBrush);
+            AddInfoLine(PgmStatusDetail, "状态  ",
+                _textOverlayScene is null ? "输出常驻保底图片" : $"叠加文字：{_textOverlayScene.Name}",
+                _textOverlayScene is null ? ValueBrush : PurpleBrush);
+        }
+        else
+        {
+            PgmStatusTitle.Text = visual.Name;
+            PgmStatusMeta.Inlines.Add(new Run(DescribeKind(visual)) { Foreground = KindBrush(visual.SourceKind), FontWeight = FontWeights.SemiBold });
+            PgmStatusMeta.Inlines.Add(new Run("  ·  ") { Foreground = LabelBrush });
+            PgmStatusMeta.Inlines.Add(new Run(visual.IdLabel) { Foreground = YellowBrush, FontWeight = FontWeights.SemiBold });
+            PgmStatusMeta.Inlines.Add(new Run("  ·  ") { Foreground = LabelBrush });
+            PgmStatusMeta.Inlines.Add(new Run(visual.Shortcut) { Foreground = CyanBrush });
+
+            AddInfoLine(PgmStatusDetail, "来源  ", Shorten(visual.Source, 52), ValueBrush);
+            if (visual.IsVideoScene && _videoPlayers.TryGetValue(visual.Id, out var playback))
+            {
+                var time = TimeSpan.FromMilliseconds(Math.Max(0, playback.Player.Time));
+                var length = TimeSpan.FromMilliseconds(Math.Max(0, playback.Player.Length));
+                AddInfoLine(PgmStatusDetail, "进度  ", $"{FormatClock(time)} / {FormatClock(length)}", OrangeBrush);
+            }
+            AddInfoLine(PgmStatusDetail, "音量  ", $"{Math.Round(visual.Volume * 100)}%", ValueBrush);
+            if (!string.IsNullOrWhiteSpace(visual.Description))
+                AddInfoLine(PgmStatusDetail, "描述  ", visual.Description, LabelBrush);
+            if (visual.AutoAdvance)
+            {
+                var next = ResolveNextScene(visual);
+                AddInfoLine(PgmStatusDetail, "下一场景  ",
+                    next is null ? "未配置 / 引用失效" : $"{next.IdLabel} {next.Name}",
+                    next is null ? RedBrush : GreenBrush);
+            }
+            if (_textOverlayScene is not null)
+                AddInfoLine(PgmStatusDetail, "叠加文字  ", _textOverlayScene.Name, PurpleBrush);
+        }
+
+        if (_activeAudioScene is not null)
+            AddInfoLine(PgmStatusDetail, "音频  ", _activeAudioScene.Name, CyanBrush);
+    }
+
+    private static void AddInfoLine(TextBlock target, string label, string value, Brush valueBrush)
+    {
+        value = Shorten(value, 72);
+        if (target.Inlines.Count > 0) target.Inlines.Add(new LineBreak());
+        target.Inlines.Add(new Run(label) { Foreground = LabelBrush, FontSize = 11.5 });
+        target.Inlines.Add(new Run(value) { Foreground = valueBrush, FontSize = 13.5 });
+    }
+
+    private static Brush KindBrush(SceneSourceKind kind) => kind switch
+    {
+        SceneSourceKind.LocalMedia => PurpleBrush,
+        SceneSourceKind.Image => GreenBrush,
+        SceneSourceKind.Text => OrangeBrush,
+        SceneSourceKind.Url => CyanBrush,
+        SceneSourceKind.ExternalWindow => YellowBrush,
+        SceneSourceKind.Application => YellowBrush,
+        _ => ValueBrush
+    };
+
+    private static Brush FrozenBrush(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static Brush LoadBrush(int percent) =>
+        percent >= 90 ? LoadCriticalBrush : percent >= 70 ? LoadWarningBrush : LoadNormalBrush;
 
     private static BitmapImage? TryLoadBitmap(string? path)
     {
@@ -699,6 +1045,38 @@ public partial class MainWindow : Window
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or UriFormatException or NotSupportedException)
         {
             return null;
+        }
+    }
+
+    private async Task LoadSceneThumbnailsAsync()
+    {
+        _thumbnailLoadCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _thumbnailLoadCts = cts;
+        foreach (var scene in _scenes.ToArray())
+        {
+            if (cts.IsCancellationRequested) return;
+            await LoadSceneThumbnailAsync(scene, cts.Token);
+        }
+    }
+
+    private async Task LoadSceneThumbnailAsync(SceneDefinition scene, CancellationToken token = default)
+    {
+        try
+        {
+            if (scene.SourceKind == SceneSourceKind.Image)
+            {
+                scene.Thumbnail = await Task.Run(() => TryLoadBitmap(scene.Source));
+                return;
+            }
+            if (!scene.IsVideoScene) return;
+            var path = await _thumbnailService.GetThumbnailAsync(scene.Source);
+            if (token.IsCancellationRequested || !_scenes.Contains(scene)) return;
+            scene.Thumbnail = TryLoadBitmap(path);
+        }
+        catch (Exception)
+        {
+            // 缩略图失败不影响节目使用。
         }
     }
 
@@ -749,7 +1127,11 @@ public partial class MainWindow : Window
     }
 
     private bool IsSceneOnAir(SceneDefinition scene) =>
-        _activeVisualScene?.Id == scene.Id || _activeAudioScene?.Id == scene.Id;
+        _activeVisualScene?.Id == scene.Id ||
+        _activeAudioScene?.Id == scene.Id ||
+        _textOverlayScene?.Id == scene.Id ||
+        _pendingActivationScene?.Id == scene.Id ||
+        _sceneHiddenForTransition?.Id == scene.Id;
 
     private bool ValidateNextScene(SceneDefinition scene)
     {
@@ -790,6 +1172,39 @@ public partial class MainWindow : Window
         if (next is null || next.Id == scene.Id) return null;
         if (scene.IsAudioScene != next.IsAudioScene) return null;
         return next;
+    }
+
+    private void FollowNextScene(SceneDefinition scene)
+    {
+        var next = ResolveNextScene(scene);
+        if (next is null) return;
+        if (_editorOpen)
+        {
+            // 编辑弹窗打开时延迟 PVW 跟随，避免与弹窗保存/删除争抢节目单选择。
+            _pendingPvwFollowSceneId = next.Id;
+            return;
+        }
+        SelectPvwScene(next);
+    }
+
+    private void SelectPvwScene(SceneDefinition scene)
+    {
+        if (!_scenes.Contains(scene)) return;
+        if (ReferenceEquals(SceneList.SelectedItem, scene))
+        {
+            PreviewScene(scene);
+            return;
+        }
+        SceneList.SelectedItem = scene;
+        SceneList.ScrollIntoView(scene);
+    }
+
+    private void ApplyPendingPvwFollow()
+    {
+        if (_pendingPvwFollowSceneId is not { } id) return;
+        _pendingPvwFollowSceneId = null;
+        var scene = _scenes.FirstOrDefault(item => item.Id == id);
+        if (scene is not null) SelectPvwScene(scene);
     }
 
     private void PushPreviewToPgm()
@@ -1024,6 +1439,8 @@ public partial class MainWindow : Window
         if (_monitorTick % 2 == 0) _systemMonitor.Refresh();
         CpuText.Text = $"{_systemMonitor.CpuPercent}%";
         MemoryText.Text = $"{_systemMonitor.MemoryPercent}%";
+        CpuText.Foreground = LoadBrush(_systemMonitor.CpuPercent);
+        MemoryText.Foreground = LoadBrush(_systemMonitor.MemoryPercent);
         UpdatePgmAudioProgress();
     }
 
@@ -1047,6 +1464,7 @@ public partial class MainWindow : Window
 
     private void UpdatePgmPanel()
     {
+        var thumbnailSequence = ++_pgmThumbnailSequence;
         var visual = _activeVisualScene;
         PgmTitleText.Text = $"画面：{visual?.Name ?? "保底"} ｜ 音频：{_activeAudioScene?.Name ?? "无"}";
 
@@ -1059,46 +1477,49 @@ public partial class MainWindow : Window
             _updatingPgmAudioSlider = false;
         }
 
-        if (!_isPresentationMode)
-        {
-            PgmStatusPanel.Visibility = Visibility.Collapsed;
-            return;
-        }
-
         PgmStatusPanel.Visibility = Visibility.Visible;
+        PgmThumbnailPanel.Visibility = _isPresentationMode ? Visibility.Visible : Visibility.Collapsed;
         PgmThumbnail.Source = null;
         PgmThumbnail.Visibility = Visibility.Collapsed;
         PgmThumbnailHint.Visibility = Visibility.Visible;
 
         if (_isBlackout)
         {
-            PgmStatusTitle.Text = "黑场";
-            PgmStatusMeta.Text = "输出保持黑场，演示模式未退出";
-            PgmStatusDetail.Text = $"按 {_appSettings.BlackoutShortcut} 或场景快捷键恢复";
             PgmThumbnailHint.Text = "黑场";
+            RefreshPgmInfo();
+            RefreshOnAirFlags();
             return;
         }
 
         if (visual is null)
         {
-            PgmStatusTitle.Text = "保底画面";
-            PgmStatusMeta.Text = "当前没有正式视觉节目";
-            PgmStatusDetail.Text = _textOverlayScene is null ? "输出常驻保底图片" : $"叠加文字：{_textOverlayScene.Name}";
             PgmThumbnailHint.Text = "保底";
+            RefreshPgmInfo();
+            RefreshOnAirFlags();
             return;
         }
 
-        PgmStatusTitle.Text = visual.Name;
-        PgmStatusMeta.Text = $"{DescribeKind(visual)} · {visual.IdLabel} · {visual.Shortcut}";
-        PgmStatusDetail.Text = DescribeScene(visual) +
-            (_textOverlayScene is null ? string.Empty : $"\n叠加文字：{_textOverlayScene.Name}");
+        RefreshPgmInfo();
+        RefreshOnAirFlags();
 
         if (visual.IsVideoScene)
-            _ = LoadThumbnailAsync(visual, ++_pgmThumbnailSequence, PgmThumbnail, PgmThumbnailHint, () => _pgmThumbnailSequence);
+            _ = LoadThumbnailAsync(visual, thumbnailSequence, PgmThumbnail, PgmThumbnailHint, () => _pgmThumbnailSequence);
         else if (visual.SourceKind == SceneSourceKind.Image)
             ShowImageThumbnail(visual.Source, PgmThumbnail, PgmThumbnailHint);
         else
             PgmThumbnailHint.Text = $"{DescribeKind(visual)} · 仅显示信息";
+    }
+
+    private void RefreshOnAirFlags()
+    {
+        foreach (var scene in _scenes)
+        {
+            scene.IsOnAir =
+                _activeVisualScene?.Id == scene.Id ||
+                _activeAudioScene?.Id == scene.Id ||
+                _textOverlayScene?.Id == scene.Id ||
+                _pendingActivationScene?.Id == scene.Id;
+        }
     }
 
     private void ShowSafeBackground()
@@ -1407,6 +1828,7 @@ public partial class MainWindow : Window
         var visualSequence = isAudioScene ? _visualSequence : ++_visualSequence;
         var previousVisualScene = _activeVisualScene ?? _sceneHiddenForTransition;
         _currentScene = scene;
+        _pendingActivationScene = scene;
         _isBlackout = false;
         BlackoutOverlay.Visibility = Visibility.Collapsed;
         PresentationSceneTitle.Text = scene.Name;
@@ -1418,7 +1840,7 @@ public partial class MainWindow : Window
             {
                 _sceneHiddenForTransition = null;
                 ActivateScene(blackoutVisual, skipTransition: true);
-                Dispatcher.BeginInvoke(new Action(() => ActivateScene(scene, skipTransition: true)));
+                _ = Dispatcher.BeginInvoke(new Action(() => ActivateScene(scene, skipTransition: true)));
                 return;
             }
             ShowTextScene(scene, overlay: true);
@@ -1426,6 +1848,8 @@ public partial class MainWindow : Window
             UpdatePgmPanel();
             ShowSceneTitle(scene, sequence);
             StatusText.Text = $"叠加文字：{scene.Name} · {scene.Shortcut}";
+            _pendingActivationScene = null;
+            FollowNextScene(scene);
             return;
         }
 
@@ -1435,19 +1859,21 @@ public partial class MainWindow : Window
             {
                 _sceneHiddenForTransition = null;
                 ActivateScene(visualScene, skipTransition: true);
-                Dispatcher.BeginInvoke(new Action(() => ActivateScene(scene, skipTransition: true)));
+                _ = Dispatcher.BeginInvoke(new Action(() => ActivateScene(scene, skipTransition: true)));
                 return;
             }
             if (_sceneHiddenForTransition is { } pendingVisual)
             {
                 _sceneHiddenForTransition = null;
                 ActivateScene(pendingVisual, skipTransition: true);
-                Dispatcher.BeginInvoke(new Action(() => ActivateScene(scene, skipTransition: true)));
+                _ = Dispatcher.BeginInvoke(new Action(() => ActivateScene(scene, skipTransition: true)));
                 return;
             }
             PlayAudioScene(scene);
             ShowSceneTitle(scene, sequence);
             UpdatePgmPanel();
+            _pendingActivationScene = null;
+            FollowNextScene(scene);
             return;
         }
 
@@ -1469,11 +1895,19 @@ public partial class MainWindow : Window
                 UpdateBackgroundVisibility();
                 _sceneHiddenForTransition = previousVisualScene;
                 await Task.Delay(TimeSpan.FromSeconds(transitionSeconds));
-                if (sequence != _activationSequence || _isBlackout) return;
+                if (sequence != _activationSequence || _isBlackout)
+                {
+                    _pendingActivationScene = null;
+                    return;
+                }
                 _sceneHiddenForTransition = null;
             }
         }
-        if (sequence != _activationSequence || _isBlackout) return;
+        if (sequence != _activationSequence || _isBlackout)
+        {
+            _pendingActivationScene = null;
+            return;
+        }
 
         _activeVisualScene = scene;
         SetPresentationOutputForScene(scene);
@@ -1500,9 +1934,15 @@ public partial class MainWindow : Window
                 await NavigateToUrl(scene, visualSequence);
                 break;
         }
-        if (sequence != _activationSequence || _isBlackout) return;
+        if (sequence != _activationSequence || _isBlackout)
+        {
+            _pendingActivationScene = null;
+            return;
+        }
         ShowSceneTitle(scene, sequence);
         UpdatePgmPanel();
+        _pendingActivationScene = null;
+        FollowNextScene(scene);
     }
 
     private void SetPresentationOutputForScene(SceneDefinition? scene)
@@ -1615,7 +2055,14 @@ public partial class MainWindow : Window
         {
             StatusText.Text = $"音频结束，自动推入：{next.Name}";
             PlayAudioScene(next, fromChain: true);
+            if (_activeAudioScene?.Id == next.Id)
+            {
+                _currentScene = next;
+                PresentationSceneTitle.Text = next.Name;
+                ShowSceneTitle(next, _activationSequence);
+            }
             UpdatePgmPanel();
+            FollowNextScene(next);
             return;
         }
         StopAudioPlayer();
@@ -1759,6 +2206,7 @@ public partial class MainWindow : Window
     {
         ++_activationSequence;
         ++_visualSequence;
+        _pendingActivationScene = null;
         if (_sceneHiddenForTransition is not null)
             _activeVisualScene = _sceneHiddenForTransition;
         _sceneHiddenForTransition = null;

@@ -42,7 +42,8 @@ public sealed class SceneStore
             if (File.Exists(_filePath))
             {
                 var scenes = JsonSerializer.Deserialize<List<SceneDefinition>>(File.ReadAllText(_filePath), Options);
-                if (scenes is { Count: > 0 }) return NormalizeScenes(scenes);
+                // 用户主动“清除所有”后保存的是空数组，重新启动时应保持空白方案，而不是回退到内置默认场景。
+                if (scenes is not null) return NormalizeScenes(scenes);
             }
         }
         catch (JsonException)

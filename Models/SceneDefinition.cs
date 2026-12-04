@@ -1,4 +1,8 @@
+using System.ComponentModel;
 using System.IO;
+using System.Runtime.CompilerServices;
+using System.Text.Json.Serialization;
+using System.Windows.Media;
 
 namespace SceneDirector.Models;
 
@@ -19,11 +23,67 @@ public sealed record SceneDefinition(
     string Shortcut,
     SceneSourceKind SourceKind,
     string Source,
-    string Description)
+    string Description) : INotifyPropertyChanged
 {
     private static readonly string[] AudioExtensions = [".mp3", ".wav", ".aac", ".m4a", ".wma", ".flac"];
+    private double _volume = 1.0;
+    private ImageSource? _thumbnail;
+    private bool _isOnAir;
 
-    public double Volume { get; set; } = 1.0;
+    public double Volume
+    {
+        get => _volume;
+        set
+        {
+            if (Math.Abs(_volume - value) < 0.0001) return;
+            _volume = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>节目条缩略图，仅用于界面显示，不写入配置文件。</summary>
+    [JsonIgnore]
+    public ImageSource? Thumbnail
+    {
+        get => _thumbnail;
+        set
+        {
+            _thumbnail = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>节目当前是否在 PGM 或正在推入，仅用于界面显示。</summary>
+    [JsonIgnore]
+    public bool IsOnAir
+    {
+        get => _isOnAir;
+        set
+        {
+            if (_isOnAir == value) return;
+            _isOnAir = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>节目条类型图标，使用简单矢量字符，避免依赖图片资源。</summary>
+    [JsonIgnore]
+    public string TypeGlyph => SourceKind switch
+    {
+        SceneSourceKind.LocalMedia => IsAudioScene ? "♪" : "▶",
+        SceneSourceKind.Image => "▣",
+        SceneSourceKind.Text => "T",
+        SceneSourceKind.Url => "◈",
+        SceneSourceKind.ExternalWindow => "▤",
+        SceneSourceKind.Application => "▦",
+        _ => "·"
+    };
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+
     public bool ContinueAudioOnSceneSwitch { get; init; }
     public bool ContinueVideoOnSceneSwitch { get; init; }
     public bool VideoAudioToBus { get; init; } = true;

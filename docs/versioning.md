@@ -24,9 +24,13 @@ v + YYMMDD + 当日版本序号
 由于 Windows 程序集版本字段要求数字格式，工程同时保存数字化版本，例如：
 
 ```text
-AssemblyVersion: 1.0.26123.3
-FileVersion:     1.0.26123.3
-Informational:   v261203C
+AssemblyVersion: 1.0.26124.1
+FileVersion:     1.0.26124.1
+Informational:   v261204A
 ```
 
 用户可见版本以 `InformationalVersion` 和 GitHub Release 标签为准。
+
+## 当前版本
+
+- `v261204A` / `1.0.26124.1`（2026-12-04）：PVW 编辑、清除所有与自动备份、启动最大化、红色大号时间与资源阈值变色、PGM/PVW 多色信息、演播开始/结束二次确认、PVW 自动跟随、编辑并发保护、矢量分区 UI 与节目缩略图卡片。
