@@ -1,8 +1,14 @@
 <Window x:Class="SceneDirector.PresentationWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:SceneDirector.Controls"
         WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False"
         AllowsTransparency="True" Background="Transparent"
         WindowStartupLocation="Manual">
-    <Grid x:Name="OutputHostGrid" Background="Transparent"/>
+    <Grid x:Name="OutputHostGrid" Background="Black">
+        <controls:AspectRatioDecorator x:Name="OutputAspectHost" AspectRatio="1.7777777777777777"
+                                       HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+            <Grid x:Name="OutputContentHost"/>
+        </controls:AspectRatioDecorator>
+    </Grid>
 </Window>

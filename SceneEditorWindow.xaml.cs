@@ -16,6 +16,21 @@ public sealed class SceneOption(string id, string name)
     public string Display => $"{Id} · {Name}";
 }
 
+public sealed class SceneAspectRatioOption(SceneAspectRatio ratio, string display)
+{
+    public SceneAspectRatio Ratio { get; } = ratio;
+    public string Display { get; } = display;
+
+    public static IReadOnlyList<SceneAspectRatioOption> All { get; } =
+    [
+        new(SceneAspectRatio.Ratio16x9, "16:9 横屏（默认）"),
+        new(SceneAspectRatio.Ratio4x3, "4:3 标准"),
+        new(SceneAspectRatio.Ratio9x16, "9:16 竖屏"),
+        new(SceneAspectRatio.Ratio1x1, "1:1 方形"),
+        new(SceneAspectRatio.FollowSource, "按素材原始比例（图片/视频）")
+    ];
+}
+
 public partial class SceneEditorWindow : Window
 {
     private readonly IReadOnlyList<SceneDefinition> _allScenes;
@@ -33,6 +48,7 @@ public partial class SceneEditorWindow : Window
         _allScenes = allScenes;
         InitializeComponent();
         SourceKindList.ItemsSource = Enum.GetValues<SceneSourceKind>();
+        AspectRatioList.ItemsSource = SceneAspectRatioOption.All;
         if (scene is not null) LoadScene(scene);
         else StartNewShortcut();
         UpdateSourceOptions();
@@ -63,6 +79,8 @@ public partial class SceneEditorWindow : Window
         TextMarkdownCheck.IsChecked = scene.TextMarkdown;
         TextColorBox.Text = scene.TextColor;
         TextFontSizeSlider.Value = Math.Clamp(scene.TextFontSize, 12, 120);
+        AspectRatioList.SelectedItem = SceneAspectRatioOption.All
+            .FirstOrDefault(option => option.Ratio == scene.AspectRatio) ?? SceneAspectRatioOption.All[0];
         DeleteButton.IsEnabled = true;
         SaveButton.Content = "保存修改";
     }
@@ -89,6 +107,7 @@ public partial class SceneEditorWindow : Window
         TextMarkdownCheck.IsChecked = false;
         TextColorBox.Text = "#FFFFFFFF";
         TextFontSizeSlider.Value = 36;
+        AspectRatioList.SelectedItem = SceneAspectRatioOption.All[0];
         DeleteButton.IsEnabled = false;
         SaveButton.Content = "创建快捷键";
         UpdateSourceOptions();
@@ -106,7 +125,7 @@ public partial class SceneEditorWindow : Window
 
     private void UpdateSourceOptions()
     {
-        if (BrowseButton is null || SourceKindList is null || AutoAdvanceCheck is null) return;
+        if (BrowseButton is null || SourceKindList is null || AutoAdvanceCheck is null || AspectRatioList is null) return;
 
         var isLocalMedia = SourceKindList.SelectedItem is SceneSourceKind.LocalMedia;
         var isImage = SourceKindList.SelectedItem is SceneSourceKind.Image;
@@ -118,6 +137,8 @@ public partial class SceneEditorWindow : Window
 
         BrowseButton.IsEnabled = isLocalMedia || isImage;
         WindowPickButton.IsEnabled = isExternalWindow;
+        if (!isImage && !isVideo && AspectRatioList.SelectedItem is SceneAspectRatioOption { Ratio: SceneAspectRatio.FollowSource })
+            AspectRatioList.SelectedItem = SceneAspectRatioOption.All[0];
         VolumeSlider.IsEnabled = isLocalMedia;
         ContinuePlaybackCheck.IsEnabled = isAudio || isVideo;
         ContinuePlaybackCheck.Content = isAudio
@@ -306,6 +327,11 @@ public partial class SceneEditorWindow : Window
         var extension = Path.GetExtension(SourceBox.Text.Trim()).ToLowerInvariant();
         var isAudio = sourceKind == SceneSourceKind.LocalMedia && IsAudioExtension(extension);
         var isVideo = sourceKind == SceneSourceKind.LocalMedia && IsVideoExtension(extension);
+        var isImage = sourceKind == SceneSourceKind.Image;
+        var aspectRatio = (AspectRatioList.SelectedItem as SceneAspectRatioOption)?.Ratio
+                          ?? SceneAspectRatio.Ratio16x9;
+        if (aspectRatio == SceneAspectRatio.FollowSource && !isImage && !isVideo)
+            aspectRatio = SceneAspectRatio.Ratio16x9;
         var autoAdvance = AutoAdvanceCheck.IsChecked == true && (isAudio || isVideo);
         var nextSceneId = autoAdvance ? (NextSceneList.SelectedItem as SceneOption)?.Id ?? string.Empty : string.Empty;
         if (autoAdvance && string.IsNullOrWhiteSpace(nextSceneId))
@@ -339,7 +365,8 @@ public partial class SceneEditorWindow : Window
             TextOverlay = sourceKind == SceneSourceKind.Text && TextOverlayCheck.IsChecked == true,
             TextMarkdown = sourceKind == SceneSourceKind.Text && TextMarkdownCheck.IsChecked == true,
             TextColor = sourceKind == SceneSourceKind.Text ? textColor.ToUpperInvariant() : "#FFFFFFFF",
-            TextFontSize = sourceKind == SceneSourceKind.Text ? Math.Round(TextFontSizeSlider.Value) : 36
+            TextFontSize = sourceKind == SceneSourceKind.Text ? Math.Round(TextFontSizeSlider.Value) : 36,
+            AspectRatio = aspectRatio
         };
         DialogResult = true;
     }

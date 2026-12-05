@@ -1,6 +1,7 @@
 <Window x:Class="SceneDirector.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:SceneDirector.Controls"
         xmlns:vlc="clr-namespace:LibVLCSharp.WPF;assembly=LibVLCSharp.WPF"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
         Title="场景导播台 · SceneDirector" Height="860" Width="1400"
@@ -190,34 +191,36 @@
 
                         <Grid Grid.Row="1" Margin="0,10,0,0">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                            <Grid x:Name="PreviewContentGrid">
-                                <Border x:Name="MediaFrame" Background="#080C11" CornerRadius="8" BorderBrush="#263646" BorderThickness="1">
-                                    <Grid>
-                                        <Image x:Name="SafeBackgroundImage" Stretch="UniformToFill" Visibility="Collapsed"/>
-                                        <TextBlock x:Name="SafeBackgroundText" Text="常驻底图 / 安全底图" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526477" FontSize="16"/>
-                                        <Image x:Name="ImageSurface" Stretch="Uniform" Visibility="Collapsed"/>
-                                        <Grid x:Name="VideoPlayerHost"/>
-                                        <wv2:WebView2 x:Name="WebSurface" Visibility="Collapsed"/>
-                                        <Border x:Name="TextOverlayHost" Visibility="Collapsed" Background="Transparent">
-                                            <Grid>
-                                                <TextBlock x:Name="TextSurface" Visibility="Collapsed" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="36" FontSize="30" TextAlignment="Center"/>
-                                                <FlowDocumentScrollViewer x:Name="TextMarkdownViewer" Visibility="Collapsed" Background="Transparent"
-                                                                          VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Hidden"
-                                                                          IsHitTestVisible="False" Padding="36"/>
-                                            </Grid>
-                                        </Border>
-                                        <Border x:Name="TitleOverlay" Background="#CC0B1118" CornerRadius="6" Padding="14,8" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="14" Visibility="Collapsed">
-                                            <TextBlock x:Name="OverlayText" FontSize="15" Foreground="White"/>
-                                        </Border>
-                                    </Grid>
-                                </Border>
-                                <Border x:Name="PgmThumbnailPanel" Visibility="Collapsed" Background="#080C11" CornerRadius="8" BorderBrush="#2A3B4D" BorderThickness="1" Padding="10">
-                                    <Grid>
-                                        <TextBlock x:Name="PgmThumbnailHint" Text="静态缩略图" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526477" FontSize="12"/>
-                                        <Image x:Name="PgmThumbnail" Stretch="Uniform" Visibility="Collapsed"/>
-                                    </Grid>
-                                </Border>
-                            </Grid>
+                            <controls:AspectRatioDecorator x:Name="PgmPreviewAspect" Grid.Column="0" AspectRatio="1.7777777777777777" VerticalAlignment="Center">
+                                <Grid x:Name="PreviewContentGrid">
+                                    <Border x:Name="MediaFrame" Background="#080C11" CornerRadius="8" BorderBrush="#263646" BorderThickness="1" ClipToBounds="True">
+                                        <Grid>
+                                            <Image x:Name="SafeBackgroundImage" Stretch="UniformToFill" Visibility="Collapsed"/>
+                                            <TextBlock x:Name="SafeBackgroundText" Text="常驻底图 / 安全底图" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526477" FontSize="16"/>
+                                            <Image x:Name="ImageSurface" Stretch="Uniform" Visibility="Collapsed"/>
+                                            <Grid x:Name="VideoPlayerHost"/>
+                                            <wv2:WebView2 x:Name="WebSurface" Visibility="Collapsed"/>
+                                            <Border x:Name="TextOverlayHost" Visibility="Collapsed" Background="Transparent">
+                                                <Grid>
+                                                    <TextBlock x:Name="TextSurface" Visibility="Collapsed" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="36" FontSize="30" TextAlignment="Center"/>
+                                                    <FlowDocumentScrollViewer x:Name="TextMarkdownViewer" Visibility="Collapsed" Background="Transparent"
+                                                                              VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Hidden"
+                                                                              IsHitTestVisible="False" Padding="36"/>
+                                                </Grid>
+                                            </Border>
+                                            <Border x:Name="TitleOverlay" Background="#CC0B1118" CornerRadius="6" Padding="14,8" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="14" Visibility="Collapsed">
+                                                <TextBlock x:Name="OverlayText" FontSize="15" Foreground="White"/>
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+                                    <Border x:Name="PgmThumbnailPanel" Visibility="Collapsed" Background="#080C11" CornerRadius="8" BorderBrush="#2A3B4D" BorderThickness="1" Padding="10" ClipToBounds="True">
+                                        <Grid>
+                                            <TextBlock x:Name="PgmThumbnailHint" Text="静态缩略图" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526477" FontSize="12"/>
+                                            <Image x:Name="PgmThumbnail" Stretch="Uniform" Visibility="Collapsed"/>
+                                        </Grid>
+                                    </Border>
+                                </Grid>
+                            </controls:AspectRatioDecorator>
 
                             <StackPanel x:Name="PgmStatusPanel" Grid.Column="2" VerticalAlignment="Center">
                                 <TextBlock x:Name="PgmStatusTitle" Text="暂无正式输出" Style="{StaticResource InfoTitle}"/>
@@ -261,13 +264,15 @@
 
                         <Grid Grid.Row="1" Margin="0,8,0,0">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="240"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                            <Border Background="#0A0F14" CornerRadius="6" BorderBrush="#3A3218" BorderThickness="1">
-                                <Grid>
-                                    <TextBlock x:Name="PvwPlaceholderText" Text="点击左侧节目条预监" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526477" FontSize="12"/>
-                                    <Image x:Name="PvwThumbnail" Stretch="Uniform" Visibility="Collapsed"/>
-                                    <TextBlock x:Name="PvwTextPreview" Visibility="Collapsed" TextWrapping="Wrap" Margin="12" Foreground="#CFE0EF" FontSize="13" VerticalAlignment="Center"/>
-                                </Grid>
-                            </Border>
+                            <controls:AspectRatioDecorator x:Name="PvwPreviewAspect" Grid.Column="0" AspectRatio="1.7777777777777777" VerticalAlignment="Center">
+                                <Border Background="#0A0F14" CornerRadius="6" BorderBrush="#3A3218" BorderThickness="1" ClipToBounds="True">
+                                    <Grid>
+                                        <TextBlock x:Name="PvwPlaceholderText" Text="点击左侧节目条预监" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526477" FontSize="12"/>
+                                        <Image x:Name="PvwThumbnail" Stretch="Uniform" Visibility="Collapsed"/>
+                                        <TextBlock x:Name="PvwTextPreview" Visibility="Collapsed" TextWrapping="Wrap" Margin="12" Foreground="#CFE0EF" FontSize="13" VerticalAlignment="Center"/>
+                                    </Grid>
+                                </Border>
+                            </controls:AspectRatioDecorator>
                             <StackPanel Grid.Column="2">
                                 <TextBlock x:Name="PvwSceneTitle" Text="未选择节目" Style="{StaticResource InfoTitle}" FontSize="22"/>
                                 <TextBlock x:Name="PvwSceneMeta" Style="{StaticResource InfoBody}" FontSize="12.5" LineHeight="20" Foreground="#9FB3C8" Margin="0,3,0,0"/>

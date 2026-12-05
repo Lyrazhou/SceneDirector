@@ -12,10 +12,10 @@
     <Authors>海舟（Lyrazhou）</Authors>
     <Product>场景导播台 / SceneDirector</Product>
     <Description>面向演讲、教学与演播的 Windows 多媒体场景切换平台。</Description>
-    <Version>1.0.26124.1</Version>
-    <AssemblyVersion>1.0.26124.1</AssemblyVersion>
-    <FileVersion>1.0.26124.1</FileVersion>
-    <InformationalVersion>v261204A</InformationalVersion>
+    <Version>1.0.26125.1</Version>
+    <AssemblyVersion>1.0.26125.1</AssemblyVersion>
+    <FileVersion>1.0.26125.1</FileVersion>
+    <InformationalVersion>v261205A</InformationalVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>

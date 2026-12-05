@@ -18,7 +18,7 @@
                     <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
                 <TextBlock Grid.Row="0" Text="节目 ID" VerticalAlignment="Center" Margin="0,0,12,12"/>
@@ -85,10 +85,14 @@
                 <TextBlock Grid.Row="14" Text="场景描述" VerticalAlignment="Top" Margin="0,8,12,12"/>
                 <TextBox x:Name="DescriptionBox" Grid.Row="14" Grid.Column="1" MinHeight="60" TextWrapping="Wrap" AcceptsReturn="True" Padding="8" Margin="0,0,0,12"/>
 
-                <TextBlock Grid.Row="15" Grid.ColumnSpan="2" TextWrapping="Wrap" Foreground="#8FA3B8" Margin="0,4,0,8">
+                <TextBlock Grid.Row="15" Text="画面比例" VerticalAlignment="Center" Margin="0,0,12,12"/>
+                <ComboBox x:Name="AspectRatioList" Grid.Row="15" Grid.Column="1" Margin="0,0,0,12" Padding="8"
+                          DisplayMemberPath="Display" ToolTip="默认 16:9；选择“按素材原始比例”时，图片和视频会使用素材宽高，其他类型回退为 16:9"/>
+
+                <TextBlock Grid.Row="16" Grid.ColumnSpan="2" TextWrapping="Wrap" Foreground="#8FA3B8" Margin="0,4,0,8">
                     <Run Text="快捷键必须包含 Ctrl、Alt 或 Windows 修饰键。"/><LineBreak/>
                     <Run Text="音频节目的下一场景只能是音频节目；视频节目只能接视觉节目，避免音频链与画面链冲突。"/><LineBreak/>
-                    <Run Text="外部窗口和应用程序场景不接受自动下一场景设置。"/>
+                    <Run Text="外部窗口和应用程序场景不接受自动下一场景设置。画面比例同时影响 PGM/PVW 预览与正式输出，剩余区域显示为黑边。"/>
                 </TextBlock>
             </Grid>
         </ScrollViewer>

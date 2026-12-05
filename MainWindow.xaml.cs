@@ -557,6 +557,7 @@ public partial class MainWindow : Window
         if (_scenes.Count == 0)
         {
             ++_pvwThumbnailSequence;
+            PvwPreviewAspect.AspectRatio = 16d / 9d;
             _pvwScene = null;
             _pvwDuration = null;
             PvwSceneTitle.Text = "尚未选择节目";
@@ -816,6 +817,7 @@ public partial class MainWindow : Window
     {
         _pvwScene = scene;
         _pvwDuration = null;
+        PvwPreviewAspect.AspectRatio = GetSceneAspectRatio(scene);
         PvwVolumeSlider.Value = scene.Volume;
         PvwSceneTitle.Text = scene.Name;
         PvwTitleText.Text = scene.IdLabel;
@@ -898,6 +900,8 @@ public partial class MainWindow : Window
         PvwSceneMeta.Inlines.Add(new Run(scene.IdLabel) { Foreground = YellowBrush, FontWeight = FontWeights.SemiBold });
         PvwSceneMeta.Inlines.Add(new Run("  ·  ") { Foreground = LabelBrush });
         PvwSceneMeta.Inlines.Add(new Run(scene.Shortcut) { Foreground = CyanBrush });
+        PvwSceneMeta.Inlines.Add(new Run("  ·  ") { Foreground = LabelBrush });
+        PvwSceneMeta.Inlines.Add(new Run(DescribeAspectRatio(scene)) { Foreground = PurpleBrush });
     }
 
     private void RefreshPvwInfo()
@@ -983,6 +987,7 @@ public partial class MainWindow : Window
                 AddInfoLine(PgmStatusDetail, "进度  ", $"{FormatClock(time)} / {FormatClock(length)}", OrangeBrush);
             }
             AddInfoLine(PgmStatusDetail, "音量  ", $"{Math.Round(visual.Volume * 100)}%", ValueBrush);
+            AddInfoLine(PgmStatusDetail, "画面  ", DescribeAspectRatio(visual), CyanBrush);
             if (!string.IsNullOrWhiteSpace(visual.Description))
                 AddInfoLine(PgmStatusDetail, "描述  ", visual.Description, LabelBrush);
             if (visual.AutoAdvance)
@@ -1018,6 +1023,44 @@ public partial class MainWindow : Window
         SceneSourceKind.Application => YellowBrush,
         _ => ValueBrush
     };
+
+    private static double GetSceneAspectRatio(SceneDefinition? scene)
+    {
+        if (scene is null) return 16d / 9d;
+        var ratio = scene.AspectRatio switch
+        {
+            SceneAspectRatio.Ratio4x3 => 4d / 3d,
+            SceneAspectRatio.Ratio9x16 => 9d / 16d,
+            SceneAspectRatio.Ratio1x1 => 1d,
+            SceneAspectRatio.FollowSource => GetSourceAspectRatio(scene),
+            _ => 16d / 9d
+        };
+        return double.IsFinite(ratio) && ratio > 0 ? ratio : 16d / 9d;
+    }
+
+    private static double GetSourceAspectRatio(SceneDefinition scene)
+    {
+        if (scene.Thumbnail is BitmapSource bitmap && bitmap.PixelWidth > 0 && bitmap.PixelHeight > 0)
+            return bitmap.PixelWidth / (double)bitmap.PixelHeight;
+        return 16d / 9d;
+    }
+
+    private static string DescribeAspectRatio(SceneDefinition scene) =>
+        scene.AspectRatio == SceneAspectRatio.FollowSource
+            ? $"按素材（{GetSceneAspectRatio(scene):0.##}:1）"
+            : SceneAspectRatioInfo.GetLabel(scene.AspectRatio);
+
+    private void RefreshAspectRatioForScene(SceneDefinition scene)
+    {
+        if (_pvwScene?.Id == scene.Id)
+            PvwPreviewAspect.AspectRatio = GetSceneAspectRatio(scene);
+        if (_activeVisualScene?.Id == scene.Id)
+        {
+            PgmPreviewAspect.AspectRatio = GetSceneAspectRatio(scene);
+            if (_isPresentationMode && _presentationWindow is not null)
+                _presentationWindow.OutputAspect.AspectRatio = GetSceneAspectRatio(scene);
+        }
+    }
 
     private static Brush FrozenBrush(byte r, byte g, byte b)
     {
@@ -1067,12 +1110,14 @@ public partial class MainWindow : Window
             if (scene.SourceKind == SceneSourceKind.Image)
             {
                 scene.Thumbnail = await Task.Run(() => TryLoadBitmap(scene.Source));
+                RefreshAspectRatioForScene(scene);
                 return;
             }
             if (!scene.IsVideoScene) return;
             var path = await _thumbnailService.GetThumbnailAsync(scene.Source);
             if (token.IsCancellationRequested || !_scenes.Contains(scene)) return;
             scene.Thumbnail = TryLoadBitmap(path);
+            RefreshAspectRatioForScene(scene);
         }
         catch (Exception)
         {
@@ -1466,6 +1511,7 @@ public partial class MainWindow : Window
     {
         var thumbnailSequence = ++_pgmThumbnailSequence;
         var visual = _activeVisualScene;
+        PgmPreviewAspect.AspectRatio = GetSceneAspectRatio(visual);
         PgmTitleText.Text = $"画面：{visual?.Name ?? "保底"} ｜ 音频：{_activeAudioScene?.Name ?? "无"}";
 
         var audio = _activeAudioScene;
@@ -1949,6 +1995,10 @@ public partial class MainWindow : Window
     {
         if (!_isPresentationMode || _presentationWindow is null) return;
         var isExternalWindow = scene?.SourceKind == SceneSourceKind.ExternalWindow;
+        _presentationWindow.OutputAspect.AspectRatio = GetSceneAspectRatio(scene);
+        _presentationWindow.OutputBackground.Background = isExternalWindow
+            ? System.Windows.Media.Brushes.Transparent
+            : System.Windows.Media.Brushes.Black;
         _presentationWindow.Topmost = true;
         if (_overlayWindow is not null) FullscreenWindowService.BringToTop(_overlayWindow);
         MediaFrame.Visibility = isExternalWindow ? Visibility.Collapsed : Visibility.Visible;

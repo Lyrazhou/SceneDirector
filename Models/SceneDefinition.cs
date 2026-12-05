@@ -17,6 +17,28 @@ public enum SceneSourceKind
     Text
 }
 
+/// <summary>节目在 PGM/PVW 预览和正式输出中的画面比例。</summary>
+public enum SceneAspectRatio
+{
+    Ratio16x9 = 0,
+    Ratio4x3 = 1,
+    Ratio9x16 = 2,
+    Ratio1x1 = 3,
+    FollowSource = 4
+}
+
+public static class SceneAspectRatioInfo
+{
+    public static string GetLabel(SceneAspectRatio ratio) => ratio switch
+    {
+        SceneAspectRatio.Ratio4x3 => "4:3",
+        SceneAspectRatio.Ratio9x16 => "9:16",
+        SceneAspectRatio.Ratio1x1 => "1:1",
+        SceneAspectRatio.FollowSource => "按素材",
+        _ => "16:9"
+    };
+}
+
 public sealed record SceneDefinition(
     string Id,
     string Name,
@@ -106,6 +128,9 @@ public sealed record SceneDefinition(
 
     /// <summary>文字基础字号。</summary>
     public double TextFontSize { get; init; } = 36;
+
+    /// <summary>节目画面比例；旧 Profile 没有该字段时按 16:9 处理。</summary>
+    public SceneAspectRatio AspectRatio { get; init; } = SceneAspectRatio.Ratio16x9;
 
     public bool IsAudioScene =>
         SourceKind == SceneSourceKind.LocalMedia &&

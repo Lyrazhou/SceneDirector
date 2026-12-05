@@ -190,7 +190,10 @@ public sealed class SceneStore
                     ExternalWindowProcessName = scene.ExternalWindowProcessName ?? string.Empty,
                     NextSceneId = scene.NextSceneId ?? string.Empty,
                     TextColor = NormalizeColor(scene.TextColor),
-                    TextFontSize = double.IsFinite(scene.TextFontSize) ? Math.Clamp(scene.TextFontSize, 10, 200) : 36
+                    TextFontSize = double.IsFinite(scene.TextFontSize) ? Math.Clamp(scene.TextFontSize, 10, 200) : 36,
+                    AspectRatio = Enum.IsDefined(typeof(SceneAspectRatio), scene.AspectRatio)
+                        ? scene.AspectRatio
+                        : SceneAspectRatio.Ratio16x9
                 };
             })
             .ToList() ?? new List<SceneDefinition>();
