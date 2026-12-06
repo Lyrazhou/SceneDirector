@@ -55,3 +55,107 @@
 - PGM、PVW 和扩展屏正式输出统一使用节目比例；正式输出剩余区域显示黑边，外部窗口场景保持透明输出以露出外部应用。
 - “按素材原始比例”使用图片/视频缩略图的像素宽高；缩略图尚未生成时先按 16:9 显示，生成后自动刷新。
 - 旧 Profile 没有 `AspectRatio` 字段时按 16:9 处理；未知枚举值在加载时回退为 16:9。
+
+## 2026-12-06
+
+### UI-2026-12-06-01 PVW 右侧增加巨大的浅色水印向上箭头
+
+**状态：** 已实施（`v261206A`），待 Windows 实机验收
+
+**用户原话：**
+
+> 在PVW区域的最右侧（“推入PGM”按钮上方），画一个巨大的、浅色的、透明度高、类似水印的向上箭头，表示按这里可以把节目推上去。
+
+**目标效果：**
+
+- 在 PVW 面板最右侧、“推入 PGM”按钮上方的空白区域，增加一个尺寸明显、视觉上像水印的向上箭头。
+- 箭头颜色要浅、透明度要高，不能抢过节目标题、参数信息和按钮；它表达“把当前 PVW 向上推入 PGM”的动作方向。
+- 箭头不能遮挡或拦截 PVW 信息文字、音量条、“推入 PGM”按钮的鼠标操作。
+
+**建议方案（待确认后实施）：**
+
+1. 在 `MainWindow.xaml` 的 PVW 面板根 `Grid` 中增加一个右对齐的水印层，位置在底部“推入 PGM”按钮上方；使用 `Path` 绘制粗体向上箭头，或使用 `TextBlock Text="↑"` 配合较大的字号和粗体，具体以实机观感为准。
+2. 箭头使用浅白/浅青灰填充，`Opacity` 控制在约 `0.06` 到 `0.12`，设置 `IsHitTestVisible="False"`，并放在信息文字和按钮的下层；必要时用 `Viewbox` 限制最大宽高，避免窄窗口或高 DPI 下过大。
+3. 默认把箭头作为纯视觉提示，实际推入仍由“推入 PGM”按钮和 `Ctrl + Enter` 完成。如果希望箭头本身也可点击推入，需要把水印层改成按钮模板并保留水印外观；这一点在开始修改时确认。
+4. 需要同时检查 PVW 信息列较窄、窗口缩放到最小宽度、不同 DPI 三种情况下，箭头不会压住标题或参数文字。
+
+**验收标准：**
+
+- 导播台界面中能明显看到 PVW 右侧的水印向上箭头，视觉上不突兀。
+- 箭头不遮挡 PVW 标题、节目信息、音量条和“推入 PGM”按钮，不改变现有按钮点击行为。
+- 最大化、最小宽度、常见 DPI 下箭头位置和大小合理，不出现裁切或溢出。
+
+### BUG-2026-12-06-01 左键点击节目单任意节目，PVW 仍锁定第一条
+
+**状态：** 已实施（`v261206A`），待 Windows 实机验收
+
+**用户原话：**
+
+> 目前鼠标左键点击左侧节目单任何节目，PVW始终锁定在第一条节目上，不会显示其它的节目（这是bug）
+
+**问题现象：**
+
+- 左侧节目单中已经有多条节目，但用鼠标左键点击第二条、第三条或任意其他节目时，PVW 区域仍显示启动时默认选中的第一条节目。
+- 预期行为是：左键点击哪一条节目，PVW 就显示哪一条；只更新 PVW，不自动推入 PGM。
+
+**初步原因判断（待 Windows 实机复现确认）：**
+
+- 节目卡片使用自定义 `ListBoxItem` 模板，模板里只有 `ContentPresenter`；卡片内部又嵌有音量 `Slider` 和“推入 / 暂停 / 停止 / 回起点”等按钮。点击这些子控件时，子控件会处理鼠标事件，`ListBoxItem` 可能收不到选择事件，导致 `SceneList.SelectedItem` 不变。
+- 当前 `SceneList_OnSelectionChanged` 只被动读取 `SceneList.SelectedItem`，没有在左键按下时根据命中的 `ListBoxItem` 显式更新选中项，因此无法保证点击卡片文字、缩略图、音量条或按钮区域都能切换 PVW。
+- `RefreshSceneList` 在编辑、删除、加载 Profile 等场景会强制设置 `SelectedIndex`；如果点击过程中叠加刷新，或刷新参数为第一项，可能把选择重新拉回第一条，需要实机确认。
+- 目前 `_pvwScene` 与 `SceneList.SelectedItem` 由多条路径分别维护，缺少统一的“选中并预览”入口，存在状态不同步风险。
+
+**建议方案（待确认后实施）：**
+
+1. 在 `SceneList` 上增加 `PreviewMouseLeftButtonDown` 处理，用 `ItemsControl.ContainerFromElement` 从鼠标命中元素向上找到 `ListBoxItem`，取出 `DataContext` 作为目标 `SceneDefinition`，显式设置 `SceneList.SelectedItem` / `SelectedIndex`，并调用统一的 `SelectPvwScene` 或 `PreviewScene`。
+2. 左键处理不要设置 `e.Handled = true`，保证音量条、按钮等子控件仍能收到后续事件；这样点击“推入”按钮时，既先选中该节目，也能继续执行推入。
+3. 将点击、快捷键、下一场景跟随、编辑保存后的 PVW 更新统一收敛到 `SelectPvwScene(scene)`：先确保节目仍在列表中，再同步列表选中项、滚动到可见位置，最后刷新 PVW，避免 `_pvwScene` 与选中项脱节。
+4. 检查 `RefreshSceneList` 的 `selectedIndex` 参数：编辑、删除、刷新后应尽量保留目标节目；空列表显示占位，不要无条件回到第一项。
+5. 可给 `ListBoxItem` 模板补一个 `Background="Transparent"` 的命中层，改善卡片空白区域的鼠标命中；但不要只依赖模板修补，显式左键选择仍是主方案。
+
+**验收标准：**
+
+- 依次点击第 1、2、3 条节目，PVW 标题、缩略图、类型/时长/音量等信息立即切换到被点击节目。
+- 点击卡片文字、缩略图、音量条、按钮区域都能选中对应节目；点击“推入”按钮时先选中该节目，再按原逻辑推入 PGM。
+- 用快捷键切场、下一场景自动跟随、编辑保存后，PVW 仍指向正确节目。
+- 空列表或点击空白区域不崩溃、不误显示第一条。
+
+### BUG-2026-12-06-02 右键节目单编辑总是编辑第一条
+
+**状态：** 已实施（`v261206A`），待 Windows 实机验收
+
+**用户原话：**
+
+> 事实上，目前鼠标在左侧节目单右击并点开编辑后，实际编辑的节目单也总是第一条（严重bug）
+
+**问题现象：**
+
+- 在左侧节目单中对第二条、第三条或任意其他节目点鼠标右键，再选择“编辑设置”，弹出的编辑器内容总是第一条节目。
+- 预期行为是：右键哪一条节目，就编辑哪一条；如果该节目正在 PGM 输出，仍应弹出“节目正在播出，编辑会中断演出”的拦截提示。
+
+**初步原因判断（待 Windows 实机复现确认）：**
+
+- `ListBox.ContextMenu` 挂在 `ListBox` 上，菜单项 `EditSelectedScene_OnClick` 只读取 `SceneList.SelectedItem`；如果右键没有成功改变选中项，菜单就会使用启动时默认选中的第一条。
+- `SceneList_OnPreviewMouseRightButtonDown` 虽然尝试用 `ItemsControl.ContainerFromElement` 更新选中项，但如果右键落在子控件、卡片空白区域，或容器解析失败，选中项仍可能停留在第一条。
+- 右键菜单的 `EditSelectedScene_OnClick` 没有携带“被右键的节目”这一信息，无法在选中项失效时兜底。
+- `PvwEdit_OnClick` 使用 `_pvwScene`，而右键菜单使用 `SceneList.SelectedItem`；两条编辑入口需要统一到同一套“目标节目”解析逻辑。
+
+**建议方案（待确认后实施）：**
+
+1. 把右键菜单挂到每个 `ListBoxItem` / 节目卡片上，菜单项通过 `Tag="{Binding}"` 或 `CommandParameter="{Binding}"` 携带被右键的 `SceneDefinition`；点击“编辑设置”时直接编辑该对象，不再只依赖 `SelectedItem`。
+2. 保留 `PreviewMouseRightButtonDown` 作为选中同步；在 `ContextMenuOpening` 中解析鼠标下的容器或 `PlacementTarget.DataContext`，作为选中项失效时的兜底。
+3. 给 `EditScene` 的调用入口增加空值保护：没有明确目标节目时给出提示，禁止静默编辑第一条；工具栏“编辑设置”也应明确使用当前 PVW 或选中项。
+4. 编辑保存或删除后按被编辑节目的 ID 恢复选中，避免 `RefreshSceneList` 刷新后回到第一条。
+
+**验收标准：**
+
+- 对第 2、3、N 条节目右键并选择“编辑设置”，弹窗中的名称、快捷键、来源、描述与该条节目一致。
+- 连续右键编辑不同节目，不会总是打开第一条；保存后列表和 PVW 显示正确。
+- 右键正在 PGM 输出的节目仍出现禁止编辑提示；右键空白区域不误编辑第一条。
+
+
+## v261206A 实施记录（2026-12-06）
+
+- **UI-2026-12-06-01**：PVW 面板根 Grid 增加 `Viewbox + Path` 水印向上箭头，右对齐、位于“推入 PGM”按钮上方，尺寸约 170×190 像素，浅色填充、`Opacity=0.10`、`IsHitTestVisible=False`，不拦截鼠标。
+- **BUG-2026-12-06-01**：`SceneList` 新增 `PreviewMouseLeftButtonDown`，通过 `ItemsControl.ContainerFromElement` 解析节目卡片并显式选中；`SceneList_OnSelectionChanged` 改为读取新增项；`SelectPvwScene` 统一同步选中项、滚动和 PVW，选中项未变化时也保证 PVW 与目标节目一致。
+- **BUG-2026-12-06-02**：右键菜单从 ListBox 级迁移到每个节目卡片；菜单项通过 `ContextMenu.PlacementTarget.DataContext` 获取被右键的 `SceneDefinition` 并直接编辑，不再依赖可能过期的 `SceneList.SelectedItem`。工具栏“编辑设置”在无选中项时回退到当前 PVW。

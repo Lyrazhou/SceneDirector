@@ -99,3 +99,12 @@ SceneDirector 是单机 Windows 场景导播台。管理员和使用者是同一
 - 正式输出窗口内部也使用比例容器：非显示器比例的内容居中显示，剩余区域为黑边；外部窗口场景使用透明背景，避免黑边遮挡真实应用。
 - “按素材原始比例”从图片/视频缩略图的像素宽高获取比例；缩略图未就绪时先按 16:9，缩略图生成完成后刷新当前 PGM/PVW/正式输出比例。
 - PGM/PVW 信息区显示当前画面比例；编辑器说明更新为“比例同时影响预览与正式输出，剩余区域为黑边”。
+
+
+## v261206A 节目单选择与 PVW 水印修复
+
+- 节目单左键选择改为显式命中处理：在 `PreviewMouseLeftButtonDown` 中通过 `ItemsControl.ContainerFromElement` 定位节目卡片，更新选中项并刷新 PVW；不再依赖 `ListBoxItem` 对子控件的隐式选择。
+- 节目卡片内的音量条、推入/暂停/停止/回起点按钮仍保持原有操作，左键按下不会设置 `e.Handled`，避免阻断子控件事件。
+- `SceneList_OnSelectionChanged` 改为读取新增项；`SelectPvwScene` 统一处理选中、滚动和 PVW 刷新，并在选中项未变化时兜底刷新 PVW。
+- 右键菜单从 ListBox 级迁移到每个节目卡片，菜单点击通过 `ContextMenu.PlacementTarget.DataContext` 获取被右键的节目，避免总是编辑第一条；工具栏“编辑设置”在无选中项时回退到当前 PVW。
+- PVW 右侧、“推入 PGM”按钮上方新增 `Viewbox + Path` 水印向上箭头，尺寸约 170×190 像素、浅色、透明度约 10%，`IsHitTestVisible=False`，不遮挡信息文字或按钮。

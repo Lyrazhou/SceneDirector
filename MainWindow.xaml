@@ -86,14 +86,11 @@
                         <TextBlock x:Name="SceneCountText" Text="0 条" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#7E93A8" FontSize="11"/>
                     </Grid>
                     <Grid>
-                        <ListBox x:Name="SceneList" SelectionChanged="SceneList_OnSelectionChanged" PreviewMouseRightButtonDown="SceneList_OnPreviewMouseRightButtonDown"
+                        <ListBox x:Name="SceneList" SelectionChanged="SceneList_OnSelectionChanged"
+                                 PreviewMouseLeftButtonDown="SceneList_OnPreviewMouseLeftButtonDown"
+                                 PreviewMouseRightButtonDown="SceneList_OnPreviewMouseRightButtonDown"
                                  Background="Transparent" BorderThickness="0" Foreground="#E8F1F8" HorizontalContentAlignment="Stretch"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                            <ListBox.ContextMenu>
-                                <ContextMenu>
-                                    <MenuItem Header="编辑设置" Click="EditSelectedScene_OnClick"/>
-                                </ContextMenu>
-                            </ListBox.ContextMenu>
                             <ListBox.ItemContainerStyle>
                                 <Style TargetType="ListBoxItem">
                                     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -112,7 +109,12 @@
                             </ListBox.ItemContainerStyle>
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
-                                    <Border x:Name="SceneCard" Padding="8" CornerRadius="8" BorderThickness="1">
+                                    <Border x:Name="SceneCard" Padding="8" CornerRadius="8" BorderThickness="1" Tag="{Binding}">
+                                        <Border.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="编辑设置" Click="EditSceneFromContextMenu_OnClick"/>
+                                            </ContextMenu>
+                                        </Border.ContextMenu>
                                         <Border.Style>
                                             <Style TargetType="Border">
                                                 <Setter Property="Background" Value="#131E29"/>
@@ -248,6 +250,13 @@
                 <Border x:Name="PvwPanel" Grid.Row="2" Style="{StaticResource ConsolePanel}" Background="{StaticResource PvwPanelBrush}" BorderBrush="{StaticResource PvwBorderBrush}" Padding="12" ClipToBounds="True">
                     <Grid>
                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <!-- 推入方向水印：位于“推入 PGM”按钮上方，仅作视觉提示，不拦截鼠标。 -->
+                        <Viewbox Grid.RowSpan="3" Width="170" Height="190" Margin="0,0,18,52"
+                                 HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                 IsHitTestVisible="False" Opacity="0.10" Panel.ZIndex="0">
+                            <Path Fill="#E8F1F8" Stretch="Uniform"
+                                  Data="M 50,0 L 100,50 L 70,50 L 70,150 L 30,150 L 30,50 L 0,50 Z"/>
+                        </Viewbox>
                         <DockPanel>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Ellipse Width="9" Height="9" Fill="#FFD60A" Margin="0,0,7,0"/>

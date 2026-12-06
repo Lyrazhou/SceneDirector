@@ -419,7 +419,8 @@ public partial class MainWindow : Window
 
     private void Settings_OnClick(object sender, RoutedEventArgs e)
     {
-        if (SceneList.SelectedItem is not SceneDefinition scene)
+        var scene = SceneList.SelectedItem as SceneDefinition ?? _pvwScene;
+        if (scene is null)
         {
             MessageBox.Show(this, "请先从左侧选择一个快捷键。", "快捷键设置", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
@@ -429,16 +430,33 @@ public partial class MainWindow : Window
 
     private void CreateShortcut_OnClick(object sender, RoutedEventArgs e) => EditScene(null);
 
-    private void EditSelectedScene_OnClick(object sender, RoutedEventArgs e)
+    private void EditSceneFromContextMenu_OnClick(object sender, RoutedEventArgs e)
     {
-        if (SceneList.SelectedItem is SceneDefinition scene) EditScene(scene);
+        var menuItem = sender as MenuItem;
+        var contextMenu = menuItem?.Parent as ContextMenu;
+        var target = contextMenu?.PlacementTarget as FrameworkElement;
+        var scene = target?.DataContext as SceneDefinition
+                    ?? target?.Tag as SceneDefinition
+                    ?? menuItem?.DataContext as SceneDefinition;
+        if (scene is null)
+        {
+            StatusText.Text = "无法确定要编辑的节目，请重新右键节目卡片后重试。";
+            return;
+        }
+        EditScene(scene);
     }
 
+    private void SceneList_OnPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e) =>
+        SelectSceneFromPointer(e);
+
     private void SceneList_OnPreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+        => SelectSceneFromPointer(e);
+
+    private void SelectSceneFromPointer(MouseButtonEventArgs e)
     {
         if (e.OriginalSource is not DependencyObject source) return;
-        if (ItemsControl.ContainerFromElement(SceneList, source) is ListBoxItem item)
-            SceneList.SelectedItem = item.DataContext;
+        if (ItemsControl.ContainerFromElement(SceneList, source) is not ListBoxItem item) return;
+        if (item.DataContext is SceneDefinition scene) SelectPvwScene(scene);
     }
 
     private void EditScene(SceneDefinition? scene)
@@ -810,7 +828,8 @@ public partial class MainWindow : Window
 
     private void SceneList_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (SceneList.SelectedItem is SceneDefinition scene) PreviewScene(scene);
+        if (e.AddedItems.OfType<SceneDefinition>().FirstOrDefault() is { } scene)
+            PreviewScene(scene);
     }
 
     private void PreviewScene(SceneDefinition scene)
@@ -1235,13 +1254,15 @@ public partial class MainWindow : Window
     private void SelectPvwScene(SceneDefinition scene)
     {
         if (!_scenes.Contains(scene)) return;
-        if (ReferenceEquals(SceneList.SelectedItem, scene))
+        var index = _scenes.IndexOf(scene);
+        if (!ReferenceEquals(SceneList.SelectedItem, scene))
         {
-            PreviewScene(scene);
-            return;
+            SceneList.SelectedIndex = index;
+            SceneList.ScrollIntoView(scene);
         }
-        SceneList.SelectedItem = scene;
-        SceneList.ScrollIntoView(scene);
+        // ListBox 内部的按钮/滑块可能吞掉选择事件；即使选中项没有变化，
+        // 也保证 PVW 与调用方指定的节目一致。
+        if (!ReferenceEquals(_pvwScene, scene)) PreviewScene(scene);
     }
 
     private void ApplyPendingPvwFollow()
