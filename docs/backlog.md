@@ -443,3 +443,10 @@
 - PGM 右侧新增只读“下一节目”图文区与向左 `NEXT` 大箭头；PVW 最左侧新增朝上的红色推入大箭头；底部新增绿色“设为下一个节目”按钮。
 - 新增运行时 `_manualNextScene` / `_manualNextSceneOwnerId`，优先于持久化下一场景；覆盖前弹出用户指定文案的确认框；媒体结束或停止时清理运行时状态。
 - `Ctrl + Enter` 默认推入快捷键保持不变，新按钮复用 `PushPreviewToPgm()`，不注册新的热键。
+
+### v261207B 启动卡死修复
+
+- 用户反馈：v261207A 运行后无任何反应，任务管理器可见 SceneDirector 进程但卡死。
+- 根因：缩略图服务的 `GetThumbnailAsync()` 直接调用 async 的 `CaptureQueuedAsync()`；`MediaPlayer.Play()` 在首个未完成 await 前同步执行，启动阶段可能从 UI 线程进入并阻塞 `MainWindow` 构造函数。
+- 修复：缩略图任务统一通过 `Task.Run` 进入线程池；缩略图专用 LibVLC 改为 `Lazy<LibVLC>` 首次使用时初始化；批量缩略图移到窗口 `Loaded` 后启动。
+- 诊断：新增 `%AppData%\SceneDirector\startup.log` 启动阶段日志。

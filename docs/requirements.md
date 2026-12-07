@@ -123,3 +123,11 @@ SceneDirector 是单机 Windows 场景导播台。管理员和使用者是同一
 - PVW 最左侧新增朝上的红色大箭头按钮，点击调用 `PushPreviewToPgm()`；底部绿色“设为下一个节目”按钮只设置运行时下一节目，不立即推入。
 - 运行时状态 `_manualNextScene` / `_manualNextSceneOwnerId` 优先于持久化 `NextSceneId`；覆盖已有下一节目时提示“当前播放节目已有设定下一节目，【标题】，是否强制覆盖？”。视频/音频结束或停止时清理对应运行时状态，避免误用于下一条节目。
 - `Ctrl + Enter` 继续作为当前 PVW 强制推入 PGM 的默认全局快捷键；新按钮只复用同一推入入口，不注册新的冲突热键。
+
+## v261207B 启动卡死修复
+
+- 现象：v261207A 启动后无窗口，任务管理器可见 SceneDirector 进程但无响应。
+- 根因：`VideoThumbnailService.GetThumbnailAsync()` 直接调用 async 的 `CaptureQueuedAsync()`；在首个未完成 await 之前，`MediaPlayer.Play()` 会在调用线程同步执行。启动时节目单选中、PVW 预监或批量缩略图都可能从 UI 线程进入该路径，导致 `MainWindow` 构造函数尚未返回、窗口无法显示。
+- 修复：缩略图任务统一通过 `Task.Run(() => CaptureQueuedAsync(...))` 在线程池执行；缩略图专用 `LibVLC` 改为 `Lazy<LibVLC>`，首次截图时才初始化；批量缩略图从构造函数移到窗口 `Loaded` 事件之后启动。
+- 新增 `%AppData%\SceneDirector\startup.log`，记录 `ctor:begin`、`InitializeComponent`、主 LibVLC、缩略图服务、设置加载、`ctor:ready`、`window:Loaded` 等阶段，便于定位后续启动问题。
+- 导播台功能和 v261207A 的界面/工作流保持不变。

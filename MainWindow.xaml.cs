@@ -101,20 +101,25 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
+        StartupTrace("ctor:begin");
         InitializeComponent();
+        StartupTrace("ctor:InitializeComponent");
         WindowState = WindowState.Maximized;
         _libVlc = new LibVLC("--no-video-title-show", "--quiet");
+        StartupTrace("ctor:main LibVLC");
         _spotlightTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
         _spotlightTimer.Tick += (_, _) => UpdateSpotlightVisual();
         _markerTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         _markerTimer.Tick += (_, _) => ExpireTemporaryStrokes();
         _thumbnailService = new VideoThumbnailService();
+        StartupTrace("ctor:thumbnail service");
         _uiTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _uiTimer.Tick += (_, _) => UpdateDashboard();
         var savedScenes = _sceneStore.LoadOrCreate(_scenes);
         _scenes.Clear();
         _scenes.AddRange(savedScenes);
         _appSettings = _sceneStore.LoadSettings();
+        StartupTrace("ctor:settings");
         LoadSafeBackground();
         UpdateShortcutTooltips();
         SceneList.ItemsSource = _scenes;
@@ -122,12 +127,19 @@ public partial class MainWindow : Window
         SceneEmptyHint.Visibility = _scenes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         _hotkeys = new GlobalHotkeyService(this);
         if (_scenes.Count > 0) SceneList.SelectedIndex = 0;
-        _ = LoadSceneThumbnailsAsync();
+        // 批量缩略图放到窗口 Loaded 之后启动，确保主界面先显示；
+        // 缩略图解码本身也由 VideoThumbnailService 在线程池执行。
+        Loaded += (_, _) =>
+        {
+            StartupTrace("window:Loaded");
+            _ = LoadSceneThumbnailsAsync();
+        };
         RegisterHotkeys();
         _systemMonitor.Refresh();
         _uiTimer.Start();
         UpdateDashboard();
         UpdatePgmPanel();
+        StartupTrace("ctor:ready");
         Closed += (_, _) =>
         {
             _isReturningFromPresentation = true;
@@ -138,6 +150,23 @@ public partial class MainWindow : Window
             _hotkeys.Dispose();
             _libVlc.Dispose();
         };
+    }
+
+    private static void StartupTrace(string stage)
+    {
+        try
+        {
+            var folder = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "SceneDirector");
+            Directory.CreateDirectory(folder);
+            File.AppendAllText(Path.Combine(folder, "startup.log"),
+                $"{DateTimeOffset.Now:O} {stage}{Environment.NewLine}");
+        }
+        catch (Exception)
+        {
+            // 启动日志不能影响应用启动。
+        }
     }
 
     private void RegisterHotkeys()

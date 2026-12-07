@@ -16,7 +16,7 @@ namespace SceneDirector.Services;
 /// </summary>
 public sealed class VideoThumbnailService : IDisposable
 {
-    private readonly LibVLC _libVlc;
+    private readonly Lazy<LibVLC> _libVlc;
     private readonly SemaphoreSlim _captureGate = new(1, 1);
     private readonly ConcurrentDictionary<string, Task<string?>> _inFlight = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _cancellationLock = new();
@@ -28,9 +28,15 @@ public sealed class VideoThumbnailService : IDisposable
 
     public VideoThumbnailService()
     {
+        // 延迟到首次截图时再初始化 LibVLC：避免启动阶段在 UI 线程加载插件。
+        _libVlc = new Lazy<LibVLC>(CreateLibVlc);
+    }
+
+    private static LibVLC CreateLibVlc()
+    {
         // dummy 输出让 LibVLC 正常解码视频帧，但不会创建可见的视频窗口。
         // 独立实例避免缩略图解码与正式视频播放共享输出资源。
-        _libVlc = new LibVLC(
+        return new LibVLC(
             "--no-video-title-show",
             "--quiet",
             "--intf=dummy",
@@ -61,7 +67,9 @@ public sealed class VideoThumbnailService : IDisposable
         if (File.Exists(target) && new FileInfo(target).Length > 0)
             return Task.FromResult<string?>(target);
 
-        var task = _inFlight.GetOrAdd(target, _ => CaptureQueuedAsync(videoPath, target));
+        // 注意：不能直接调用 CaptureQueuedAsync。它在首个未完成 await 之前会同步执行
+        // MediaPlayer.Play()；如果从 UI 线程调用，启动阶段可能卡住窗口创建。
+        var task = _inFlight.GetOrAdd(target, _ => Task.Run(() => CaptureQueuedAsync(videoPath, target)));
         return AwaitAndRemoveAsync(target, task);
     }
 
@@ -134,12 +142,12 @@ public sealed class VideoThumbnailService : IDisposable
         MediaPlayer? player = null;
         try
         {
-            using var media = new Media(_libVlc, videoPath, FromType.FromPath);
+            using var media = new Media(_libVlc.Value, videoPath, FromType.FromPath);
             media.AddOption(":no-audio");
             media.AddOption(":no-spu");
             media.AddOption(":avcodec-hw=none");
 
-            player = new MediaPlayer(_libVlc) { Mute = true };
+            player = new MediaPlayer(_libVlc.Value) { Mute = true };
 
             var snapshotResult = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var snapshotRequested = 0;
@@ -206,7 +214,7 @@ public sealed class VideoThumbnailService : IDisposable
         try
         {
             if (string.IsNullOrWhiteSpace(mediaPath) || !File.Exists(mediaPath)) return null;
-            using var media = new Media(_libVlc, mediaPath, FromType.FromPath);
+            using var media = new Media(_libVlc.Value, mediaPath, FromType.FromPath);
             media.Parse(MediaParseOptions.ParseLocal, 3000).GetAwaiter().GetResult();
             return media.Duration > 0 ? TimeSpan.FromMilliseconds(media.Duration) : null;
         }
@@ -229,8 +237,11 @@ public sealed class VideoThumbnailService : IDisposable
         if (_disposed) return;
         _disposed = true;
         CancelPendingCaptures();
-        try { _libVlc.Dispose(); }
-        catch (Exception) { }
+        if (_libVlc.IsValueCreated)
+        {
+            try { _libVlc.Value.Dispose(); }
+            catch (Exception) { }
+        }
         _captureGate.Dispose();
     }
 }
