@@ -108,3 +108,18 @@ SceneDirector 是单机 Windows 场景导播台。管理员和使用者是同一
 - `SceneList_OnSelectionChanged` 改为读取新增项；`SelectPvwScene` 统一处理选中、滚动和 PVW 刷新，并在选中项未变化时兜底刷新 PVW。
 - 右键菜单从 ListBox 级迁移到每个节目卡片，菜单点击通过 `ContextMenu.PlacementTarget.DataContext` 获取被右键的节目，避免总是编辑第一条；工具栏“编辑设置”在无选中项时回退到当前 PVW。
 - PVW 右侧、“推入 PGM”按钮上方新增 `Viewbox + Path` 水印向上箭头，尺寸约 170×190 像素、浅色、透明度约 10%，`IsHitTestVisible=False`，不遮挡信息文字或按钮。
+
+## v261207A 视频缩略图稳定性与导播台工作流
+
+- 视频缩略图服务改为独立 LibVLC 实例，启动参数包含 `--vout=dummy`、`--intf=dummy`、`--no-audio`、`--no-spu`、`--avcodec-hw=none`；媒体额外设置 `:avcodec-hw=none`，保证无窗口解码与截图兼容。
+- 缩略图任务使用单一 `SemaphoreSlim(1,1)` 串行执行，同一路径共享 `Task`，通过 `CancellationTokenSource` 取消；取消后由后台任务停止并释放 `MediaPlayer`，不在 VLC 回调线程内 `Sleep`，避免 UI 线程阻塞。
+- 截图使用 `TaskCompletionSource` 等待 `TimeChanged >= 700ms` 后请求快照，最多等待 8 秒，并轮询临时文件落盘；成功、失败、超时、取消都会停止播放器并清理资源。
+- 推入视频前调用 `CancelPendingCaptures()`；正在播放的视频不会启动缩略图截图；PGM 在扩展屏模式优先复用节目已缓存的缩略图，避免重复解码。
+- `ShowVideoScene` 保持同一节目只创建一个 `VideoPlayback`；播放失败时回退到保底画面；`StopAndRemoveVideo` 安全移除 `VideoView`，避免重复停止或删除新播放器。
+- PVW 标题栏“编辑 PVW 节目”按钮放大，并支持双击预览画面打开当前 PVW 编辑器。
+- PGM、PVW、节目卡片控制按钮使用图标/箭头：`⏯`、`■`、`⏮`、`◀|`、`|▶`；视频支持 `NextFrame()` 前进一帧，后退一帧按 `Fps` 估算时间步长；音频节目不执行逐帧。
+- 顶部工具栏放大并按配置、演出、工具、节目分组，分别使用青色、琥珀色、紫色、红色；节目卡片“推入 PGM”改为红色大按钮。
+- PGM 区域改为左侧正式画面、中间向左 `NEXT` 大箭头、右侧只读“下一节目”图文简介；当前节目为外部窗口/应用程序或没有下一节目时显示空状态。
+- PVW 最左侧新增朝上的红色大箭头按钮，点击调用 `PushPreviewToPgm()`；底部绿色“设为下一个节目”按钮只设置运行时下一节目，不立即推入。
+- 运行时状态 `_manualNextScene` / `_manualNextSceneOwnerId` 优先于持久化 `NextSceneId`；覆盖已有下一节目时提示“当前播放节目已有设定下一节目，【标题】，是否强制覆盖？”。视频/音频结束或停止时清理对应运行时状态，避免误用于下一条节目。
+- `Ctrl + Enter` 继续作为当前 PVW 强制推入 PGM 的默认全局快捷键；新按钮只复用同一推入入口，不注册新的冲突热键。

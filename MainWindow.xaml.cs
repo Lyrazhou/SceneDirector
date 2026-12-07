@@ -68,6 +68,8 @@ public partial class MainWindow : Window
     private bool _editorOpen;
     private string? _pendingPvwFollowSceneId;
     private SceneDefinition? _pendingActivationScene;
+    private SceneDefinition? _manualNextScene;
+    private string? _manualNextSceneOwnerId;
     private TimeSpan? _pvwDuration;
     private CancellationTokenSource? _thumbnailLoadCts;
 
@@ -106,7 +108,7 @@ public partial class MainWindow : Window
         _spotlightTimer.Tick += (_, _) => UpdateSpotlightVisual();
         _markerTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         _markerTimer.Tick += (_, _) => ExpireTemporaryStrokes();
-        _thumbnailService = new VideoThumbnailService(_libVlc);
+        _thumbnailService = new VideoThumbnailService();
         _uiTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _uiTimer.Tick += (_, _) => UpdateDashboard();
         var savedScenes = _sceneStore.LoadOrCreate(_scenes);
@@ -132,6 +134,7 @@ public partial class MainWindow : Window
             _presentationWindow?.Close();
             _overlayWindow?.Close();
             StopAllInternalMedia();
+            _thumbnailService.Dispose();
             _hotkeys.Dispose();
             _libVlc.Dispose();
         };
@@ -260,6 +263,7 @@ public partial class MainWindow : Window
             _sceneStore.ExportProfile(backupPath, $"自动备份 {DateTime.Now:yyyy-MM-dd HH:mm:ss}", _scenes, _appSettings);
 
             _thumbnailLoadCts?.Cancel();
+            _thumbnailService.CancelPendingCaptures();
             StopAllInternalMedia();
             HideTextOverlay();
             _isBlackout = false;
@@ -269,6 +273,8 @@ public partial class MainWindow : Window
             _scenes.Clear();
             _pvwScene = null;
             _currentScene = null;
+            _manualNextScene = null;
+            _manualNextSceneOwnerId = null;
             _activeVisualScene = null;
             _activeAudioScene = null;
             _sceneHiddenForTransition = null;
@@ -295,6 +301,57 @@ public partial class MainWindow : Window
             return;
         }
         EditScene(_pvwScene);
+    }
+
+    private void PvwPreview_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount != 2) return;
+        e.Handled = true;
+        PvwEdit_OnClick(sender, e);
+    }
+
+    private void SetAsNext_OnClick(object sender, RoutedEventArgs e)
+    {
+        var current = CurrentProgramScene();
+        if (current is null)
+        {
+            StatusText.Text = "当前没有正在播放的节目，无法设定下一节目。";
+            return;
+        }
+        if (_pvwScene is null)
+        {
+            StatusText.Text = "PVW 为空：请先点击左侧节目条。";
+            return;
+        }
+        if (_pvwScene.Id == current.Id)
+        {
+            StatusText.Text = "不能把当前节目本身设为下一节目。";
+            return;
+        }
+        if (current.SourceKind is SceneSourceKind.ExternalWindow or SceneSourceKind.Application)
+        {
+            StatusText.Text = "当前 PGM 为应用窗口/外部窗口节目，不适用“下一节目”设定。";
+            return;
+        }
+        if (current.IsAudioScene != _pvwScene.IsAudioScene)
+        {
+            StatusText.Text = "下一节目必须与当前节目同为音频或同为视觉节目，避免播放链冲突。";
+            return;
+        }
+
+        var existing = ResolveNextScene(current);
+        if (existing is not null)
+        {
+            var overwrite = MessageBox.Show(this,
+                $"当前播放节目已有设定下一节目，【{existing.Name}】，是否强制覆盖？",
+                "覆盖下一节目", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (overwrite != MessageBoxResult.Yes) return;
+        }
+
+        _manualNextScene = _pvwScene;
+        _manualNextSceneOwnerId = current.Id;
+        UpdatePgmNextScenePanel();
+        StatusText.Text = $"已设定下一节目：{current.Name} → {_pvwScene.Name}（不会立即推入）";
     }
 
     private void PgmPause_OnClick(object sender, RoutedEventArgs e)
@@ -324,6 +381,7 @@ public partial class MainWindow : Window
         if (_activeVisualScene is { IsVideoScene: true } video && _videoPlayers.TryGetValue(video.Id, out var playback))
         {
             StopAndRemoveVideo(video.Id, playback);
+            ClearManualNextFor(video);
             _activeVisualScene = null;
             ShowSafeBackground();
             UpdatePgmPanel();
@@ -353,6 +411,50 @@ public partial class MainWindow : Window
             return;
         }
         StatusText.Text = "PGM 当前没有可回起点的媒体。";
+    }
+
+    private void PgmFrameBack_OnClick(object sender, RoutedEventArgs e) =>
+        StepVideoFrame(_activeVisualScene, -1);
+
+    private void PgmFrameForward_OnClick(object sender, RoutedEventArgs e) =>
+        StepVideoFrame(_activeVisualScene, 1);
+
+    private void PvwFrameBack_OnClick(object sender, RoutedEventArgs e) =>
+        StepVideoFrame(_pvwScene, -1);
+
+    private void PvwFrameForward_OnClick(object sender, RoutedEventArgs e) =>
+        StepVideoFrame(_pvwScene, 1);
+
+    private void StepVideoFrame(SceneDefinition? scene, int direction)
+    {
+        if (scene is null || !scene.IsVideoScene || !_videoPlayers.TryGetValue(scene.Id, out var playback))
+        {
+            StatusText.Text = "逐帧控制仅适用于已经开始播放的视频节目。";
+            return;
+        }
+
+        try
+        {
+            if (playback.Player.IsPlaying)
+                playback.Player.Pause();
+            if (direction > 0)
+            {
+                playback.Player.NextFrame();
+            }
+            else
+            {
+                var fps = playback.Player.Fps > 0 ? playback.Player.Fps : 25;
+                var step = (long)Math.Max(1, Math.Round(1000.0 / fps));
+                playback.Player.Time = Math.Max(0, playback.Player.Time - step);
+            }
+            StatusText.Text = direction > 0
+                ? $"视频前进一帧：{scene.Name}"
+                : $"视频后退一帧：{scene.Name}";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"逐帧操作失败：{ex.Message}";
+        }
     }
 
     private void LoadSafeBackground()
@@ -399,8 +501,9 @@ public partial class MainWindow : Window
         ClearMarkerButton.ToolTip = $"清除全部标记：{_appSettings.MarkerClearShortcut}";
         PresentationClearMarkerButton.ToolTip = $"清除全部标记：{_appSettings.MarkerClearShortcut}";
         PresentationCaptureButton.ToolTip = $"截屏：{_appSettings.CaptureScreenShortcut}";
-        PvwPushButton.ToolTip = $"将当前 PVW 推入 PGM：{_appSettings.PushPreviewShortcut}";
-        PvwPushHint.Text = $"{_appSettings.PushPreviewShortcut} 推入";
+        PvwPushArrowButton.ToolTip = $"将当前 PVW 推入 PGM：{_appSettings.PushPreviewShortcut}";
+        PvwPushHint.Text = $"{_appSettings.PushPreviewShortcut} / 左侧箭头推入";
+        SetAsNextButton.ToolTip = "将当前 PVW 设为当前 PGM 节目的下一节目；不会立即推入";
         PresentationBlackoutFallbackButton.ToolTip = $"快捷键 {_appSettings.BlackoutShortcut} 注册失败时的备用黑场按钮";
         PresentationReturnFallbackButton.ToolTip = $"快捷键 {_appSettings.ReturnToDirectorShortcut} 注册失败时的备用返回按钮";
         BlackoutReturnFallbackButton.ToolTip = $"快捷键 {_appSettings.ReturnToDirectorShortcut} 注册失败时，点击返回导播台";
@@ -488,6 +591,11 @@ public partial class MainWindow : Window
                     return;
                 }
                 ReleaseSceneRuntime(target);
+                if (_manualNextScene?.Id == deleteId)
+                {
+                    _manualNextScene = null;
+                    _manualNextSceneOwnerId = null;
+                }
                 _scenes.RemoveAt(deleteIndex);
                 ClearDanglingNextScenes(deleteId);
                 RefreshSceneList(Math.Min(deleteIndex, _scenes.Count - 1));
@@ -869,11 +977,24 @@ public partial class MainWindow : Window
     private async Task LoadThumbnailAsync(SceneDefinition scene, int sequence, System.Windows.Controls.Image target,
         TextBlock hint, Func<int> currentSequence)
     {
+        if (_videoPlayers.ContainsKey(scene.Id))
+        {
+            hint.Text = "视频播放中";
+            hint.Visibility = Visibility.Visible;
+            target.Visibility = Visibility.Collapsed;
+            return;
+        }
         hint.Text = "正在生成视频缩略图...";
         hint.Visibility = Visibility.Visible;
         target.Visibility = Visibility.Collapsed;
         var path = await _thumbnailService.GetThumbnailAsync(scene.Source);
         if (sequence != currentSequence()) return;
+        if (_videoPlayers.ContainsKey(scene.Id))
+        {
+            hint.Text = "视频播放中";
+            hint.Visibility = Visibility.Visible;
+            return;
+        }
         var bitmap = TryLoadBitmap(path);
         if (bitmap is null)
         {
@@ -957,7 +1078,7 @@ public partial class MainWindow : Window
                 break;
         }
 
-        if (scene.AutoAdvance)
+        if (scene.AutoAdvance || HasManualNextScene(scene))
         {
             var next = ResolveNextScene(scene);
             AddInfoLine(PvwSceneInfo, "下一场景  ",
@@ -1009,7 +1130,7 @@ public partial class MainWindow : Window
             AddInfoLine(PgmStatusDetail, "画面  ", DescribeAspectRatio(visual), CyanBrush);
             if (!string.IsNullOrWhiteSpace(visual.Description))
                 AddInfoLine(PgmStatusDetail, "描述  ", visual.Description, LabelBrush);
-            if (visual.AutoAdvance)
+            if (visual.AutoAdvance || HasManualNextScene(visual))
             {
                 var next = ResolveNextScene(visual);
                 AddInfoLine(PgmStatusDetail, "下一场景  ",
@@ -1133,6 +1254,7 @@ public partial class MainWindow : Window
                 return;
             }
             if (!scene.IsVideoScene) return;
+            if (_videoPlayers.ContainsKey(scene.Id)) return;
             var path = await _thumbnailService.GetThumbnailAsync(scene.Source);
             if (token.IsCancellationRequested || !_scenes.Contains(scene)) return;
             scene.Thumbnail = TryLoadBitmap(path);
@@ -1231,11 +1353,38 @@ public partial class MainWindow : Window
 
     private SceneDefinition? ResolveNextScene(SceneDefinition scene)
     {
+        if (_manualNextScene is not null &&
+            string.Equals(_manualNextSceneOwnerId, scene.Id, StringComparison.OrdinalIgnoreCase) &&
+            _scenes.Contains(_manualNextScene) &&
+            _manualNextScene.Id != scene.Id &&
+            scene.IsAudioScene == _manualNextScene.IsAudioScene)
+        {
+            return _manualNextScene;
+        }
+        return ResolveConfiguredNextScene(scene);
+    }
+
+    private SceneDefinition? ResolveConfiguredNextScene(SceneDefinition scene)
+    {
         if (string.IsNullOrWhiteSpace(scene.NextSceneId)) return null;
         var next = _scenes.FirstOrDefault(item => item.Id == scene.NextSceneId);
         if (next is null || next.Id == scene.Id) return null;
         if (scene.IsAudioScene != next.IsAudioScene) return null;
         return next;
+    }
+
+    private SceneDefinition? CurrentProgramScene() =>
+        _activeVisualScene ?? _activeAudioScene;
+
+    private bool HasManualNextScene(SceneDefinition scene) =>
+        _manualNextScene is not null &&
+        string.Equals(_manualNextSceneOwnerId, scene.Id, StringComparison.OrdinalIgnoreCase);
+
+    private void ClearManualNextFor(SceneDefinition scene)
+    {
+        if (!string.Equals(_manualNextSceneOwnerId, scene.Id, StringComparison.OrdinalIgnoreCase)) return;
+        _manualNextScene = null;
+        _manualNextSceneOwnerId = null;
     }
 
     private void FollowNextScene(SceneDefinition scene)
@@ -1329,6 +1478,7 @@ public partial class MainWindow : Window
             StopAndRemoveVideo(scene.Id, playback);
             if (_activeVisualScene?.Id == scene.Id)
             {
+                ClearManualNextFor(scene);
                 _activeVisualScene = null;
                 ShowSafeBackground();
             }
@@ -1461,6 +1611,7 @@ public partial class MainWindow : Window
             StopAndRemoveVideo(_pvwScene.Id, playback);
             if (_activeVisualScene?.Id == _pvwScene.Id)
             {
+                ClearManualNextFor(_pvwScene);
                 _activeVisualScene = null;
                 ShowSafeBackground();
             }
@@ -1534,6 +1685,7 @@ public partial class MainWindow : Window
         var visual = _activeVisualScene;
         PgmPreviewAspect.AspectRatio = GetSceneAspectRatio(visual);
         PgmTitleText.Text = $"画面：{visual?.Name ?? "保底"} ｜ 音频：{_activeAudioScene?.Name ?? "无"}";
+        UpdatePgmNextScenePanel();
 
         var audio = _activeAudioScene;
         PgmAudioControls.Visibility = audio is null ? Visibility.Collapsed : Visibility.Visible;
@@ -1570,11 +1722,93 @@ public partial class MainWindow : Window
         RefreshOnAirFlags();
 
         if (visual.IsVideoScene)
-            _ = LoadThumbnailAsync(visual, thumbnailSequence, PgmThumbnail, PgmThumbnailHint, () => _pgmThumbnailSequence);
+        {
+            if (visual.Thumbnail is not null)
+            {
+                PgmThumbnail.Source = visual.Thumbnail;
+                PgmThumbnail.Visibility = Visibility.Visible;
+                PgmThumbnailHint.Visibility = Visibility.Collapsed;
+            }
+            else if (_videoPlayers.ContainsKey(visual.Id))
+            {
+                PgmThumbnailHint.Text = "视频播放中";
+            }
+            else
+            {
+                _ = LoadThumbnailAsync(visual, thumbnailSequence, PgmThumbnail, PgmThumbnailHint, () => _pgmThumbnailSequence);
+            }
+        }
         else if (visual.SourceKind == SceneSourceKind.Image)
             ShowImageThumbnail(visual.Source, PgmThumbnail, PgmThumbnailHint);
         else
             PgmThumbnailHint.Text = $"{DescribeKind(visual)} · 仅显示信息";
+    }
+
+    private void UpdatePgmNextScenePanel()
+    {
+        var current = _activeVisualScene ?? _activeAudioScene;
+        var next = current is null ? null : ResolveNextScene(current);
+        var applicable = current is not null &&
+                         current.SourceKind is not SceneSourceKind.ExternalWindow and not SceneSourceKind.Application &&
+                         next is not null;
+
+        PgmNextSceneEmpty.Visibility = applicable ? Visibility.Collapsed : Visibility.Visible;
+        PgmNextSceneTitle.Visibility = applicable ? Visibility.Visible : Visibility.Collapsed;
+        PgmNextSceneMeta.Visibility = applicable ? Visibility.Visible : Visibility.Collapsed;
+        PgmNextSceneInfo.Visibility = applicable ? Visibility.Visible : Visibility.Collapsed;
+        PgmNextThumbnail.Visibility = Visibility.Collapsed;
+        PgmNextThumbnailHint.Visibility = Visibility.Visible;
+        PgmNextThumbnail.Source = null;
+
+        if (!applicable)
+        {
+            PgmNextSceneState.Text = "—";
+            PgmNextSceneState.Foreground = LabelBrush;
+            PgmNextThumbnailHint.Text = "图文简介";
+            return;
+        }
+
+        var manual = HasManualNextScene(current!);
+        PgmNextSceneState.Text = manual ? "手动设定" : "自动待播";
+        PgmNextSceneState.Foreground = manual ? GreenBrush : LabelBrush;
+        PgmNextSceneTitle.Text = $"{next!.IdLabel}  {next.Name}";
+
+        PgmNextSceneMeta.Inlines.Clear();
+        PgmNextSceneMeta.Inlines.Add(new Run(DescribeKind(next))
+        {
+            Foreground = KindBrush(next.SourceKind),
+            FontWeight = FontWeights.SemiBold
+        });
+        PgmNextSceneMeta.Inlines.Add(new Run("  ·  ") { Foreground = LabelBrush });
+        PgmNextSceneMeta.Inlines.Add(new Run(next.Shortcut) { Foreground = CyanBrush });
+        PgmNextSceneMeta.Inlines.Add(new Run("  ·  ") { Foreground = LabelBrush });
+        PgmNextSceneMeta.Inlines.Add(new Run(manual ? "手动待播" : "播放完成后自动推入") { Foreground = manual ? GreenBrush : YellowBrush });
+        PgmNextSceneInfo.Text = Shorten(string.IsNullOrWhiteSpace(next.Description) ? DescribeScene(next) : next.Description, 160);
+
+        if (next.SourceKind == SceneSourceKind.Image)
+        {
+            var bitmap = TryLoadBitmap(next.Source);
+            if (bitmap is not null)
+            {
+                PgmNextThumbnail.Source = bitmap;
+                PgmNextThumbnail.Visibility = Visibility.Visible;
+                PgmNextThumbnailHint.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                PgmNextThumbnailHint.Text = "图片无法加载";
+            }
+        }
+        else if (next.Thumbnail is not null)
+        {
+            PgmNextThumbnail.Source = next.Thumbnail;
+            PgmNextThumbnail.Visibility = Visibility.Visible;
+            PgmNextThumbnailHint.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            PgmNextThumbnailHint.Text = next.IsVideoScene ? "视频 · 图文简介" : $"{DescribeKind(next)} · 图文简介";
+        }
     }
 
     private void RefreshOnAirFlags()
@@ -1894,6 +2128,12 @@ public partial class MainWindow : Window
         var isAudioScene = IsAudioScene(scene);
         var visualSequence = isAudioScene ? _visualSequence : ++_visualSequence;
         var previousVisualScene = _activeVisualScene ?? _sceneHiddenForTransition;
+        if (_manualNextSceneOwnerId is not null &&
+            !string.Equals(_manualNextSceneOwnerId, scene.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            _manualNextScene = null;
+            _manualNextSceneOwnerId = null;
+        }
         _currentScene = scene;
         _pendingActivationScene = scene;
         _isBlackout = false;
@@ -2122,7 +2362,8 @@ public partial class MainWindow : Window
     {
         if (_activeAudioScene?.Id != scene.Id) return;
         var next = ResolveNextScene(scene);
-        if (scene.AutoAdvance && next is { IsAudioScene: true } && _audioChainVisited.Add(next.Id))
+        if ((scene.AutoAdvance || HasManualNextScene(scene)) &&
+            next is { IsAudioScene: true } && _audioChainVisited.Add(next.Id))
         {
             StatusText.Text = $"音频结束，自动推入：{next.Name}";
             PlayAudioScene(next, fromChain: true);
@@ -2137,6 +2378,7 @@ public partial class MainWindow : Window
             return;
         }
         StopAudioPlayer();
+        ClearManualNextFor(scene);
         UpdatePgmPanel();
         StatusText.Text = $"音频播放结束：{scene.Name}";
     }
@@ -2145,6 +2387,8 @@ public partial class MainWindow : Window
     {
         try
         {
+            // 缩略图解码可能正在占用 VLC 资源；正式推入前先取消，避免同时创建多个播放器。
+            _thumbnailService.CancelPendingCaptures();
             VideoPlayback playback;
             if (_videoPlayers.TryGetValue(scene.Id, out var cachedPlayer))
             {
@@ -2175,6 +2419,8 @@ public partial class MainWindow : Window
                 {
                     ReportMediaFailure("视频", path);
                     player.Dispose();
+                    _activeVisualScene = null;
+                    ShowSafeBackground();
                     return;
                 }
                 _videoPlayers[scene.Id] = playback;
@@ -2186,6 +2432,9 @@ public partial class MainWindow : Window
             if (!playback.Player.IsPlaying && !playback.Player.Play())
             {
                 ReportMediaFailure("视频", scene.Source);
+                StopAndRemoveVideo(scene.Id, playback);
+                _activeVisualScene = null;
+                ShowSafeBackground();
                 return;
             }
             SafeBackgroundText.Visibility = Visibility.Collapsed;
@@ -2201,7 +2450,8 @@ public partial class MainWindow : Window
     {
         if (_activeVisualScene?.Id != scene.Id) return;
         var next = ResolveNextScene(scene);
-        if (scene.AutoAdvance && next is { IsAudioScene: false })
+        if ((scene.AutoAdvance || HasManualNextScene(scene)) &&
+            next is { IsAudioScene: false })
         {
             StatusText.Text = $"视频结束，自动推入：{next.Name}";
             ActivateScene(next, skipTransition: true);
@@ -2209,6 +2459,7 @@ public partial class MainWindow : Window
         }
         if (_videoPlayers.TryGetValue(scene.Id, out var playback))
             playback.View.Visibility = Visibility.Collapsed;
+        ClearManualNextFor(scene);
         _activeVisualScene = null;
         ShowSafeBackground();
         UpdatePgmPanel();
@@ -2252,9 +2503,11 @@ public partial class MainWindow : Window
         }
         catch (Exception) { }
         playback.View.MediaPlayer = null;
-        VideoPlayerHost.Children.Remove(playback.View);
+        if (VideoPlayerHost.Children.Contains(playback.View))
+            VideoPlayerHost.Children.Remove(playback.View);
         playback.Player.Dispose();
-        _videoPlayers.Remove(sceneId);
+        if (_videoPlayers.TryGetValue(sceneId, out var current) && ReferenceEquals(current, playback))
+            _videoPlayers.Remove(sceneId);
     }
 
     private void StopAudioPlayer()
