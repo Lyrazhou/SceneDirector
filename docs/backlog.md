@@ -450,3 +450,40 @@
 - 根因：缩略图服务的 `GetThumbnailAsync()` 直接调用 async 的 `CaptureQueuedAsync()`；`MediaPlayer.Play()` 在首个未完成 await 前同步执行，启动阶段可能从 UI 线程进入并阻塞 `MainWindow` 构造函数。
 - 修复：缩略图任务统一通过 `Task.Run` 进入线程池；缩略图专用 LibVLC 改为 `Lazy<LibVLC>` 首次使用时初始化；批量缩略图移到窗口 `Loaded` 后启动。
 - 诊断：新增 `%AppData%\SceneDirector\startup.log` 启动阶段日志。
+
+### v261207C 启动崩溃：CompactButton 资源前向引用
+
+**状态：** 已实施（v261207C，2026-12-08）
+
+**用户反馈（2026-12-08）：** v261207B 仍无法启动，窗口未出现。`%AppData%\SceneDirector\startup.log` 只有一行：
+
+```text
+2026-12-08T08:02:44.5734241+08:00 ctor:begin
+```
+
+`%AppData%\SceneDirector\crash-logs` 中 `DispatcherUnhandledException` 报告：
+
+```text
+System.Windows.Markup.XamlParseException: 在“System.Windows.Markup.StaticResourceHolder”上提供值时引发了异常。
+ ---> System.Exception: 无法找到名为“CompactButton”的资源。资源名称区分大小写。
+```
+
+**根因：**
+
+- `App.xaml` 第 163 行的 `IconButton` 样式使用 `BasedOn="{StaticResource CompactButton}"`，但 `CompactButton` 定义在第 170 行，位于引用之后。
+- WPF 的 `StaticResource` 在同一个 `ResourceDictionary` 内不支持前向引用：加载 BAML 时必须已经能查到目标资源。编译期不报错，运行时解析 `App.xaml` 时才抛出 `XamlParseException`。
+- 异常发生在 `Application.DoStartup()` 加载 `App.xaml` 期间，早于 `MainWindow` 构造完成，因此 `startup.log` 停在 `ctor:begin`，窗口没有任何显示机会。该问题与 v261207B 修复的缩略图线程问题无关，是独立的启动阻断缺陷。
+
+**静态审计结果：**
+
+- 使用脚本检查 `App.xaml` 中全部 32 个 `x:Key` 与 `BasedOn="{StaticResource ...}"` 的先后顺序，仅发现第 163 行这一处前向引用。
+- 其他 XAML 对 `App.xaml` 资源的引用属于跨字典查找，不受同一字典顺序限制；但仍需在修复后做一次全量启动验证。
+
+**修复方案（待确认）：**
+
+1. 已将 `CompactButton` 样式整体移动到 `IconButton` 之前，样式内容不变；这是最小、最直接的修复。
+2. 修复后重新编译并发布 v261207C，Windows CI 通过后提供 Release 下载。
+3. 发布前已用脚本检查 `App.xaml` 全部 32 个资源键与引用顺序，确认没有其他前向引用。
+4. 验证标准：双击 `SceneDirector.exe` 后 `MainWindow` 正常显示；`startup.log` 至少记录到 `window:Loaded`；不再产生 `XamlParseException` 崩溃日志。
+
+**备注：** 该问题也解释了为何 v261207A 同样完全无法显示窗口；v261207B 的线程修复仍然有效，但被这个更早发生的 XAML 加载异常掩盖。

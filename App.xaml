@@ -160,18 +160,18 @@
             </Setter>
         </Style>
 
-        <Style x:Key="IconButton" TargetType="Button" BasedOn="{StaticResource CompactButton}">
-            <Setter Property="FontFamily" Value="Segoe UI Symbol, Segoe UI" />
-            <Setter Property="FontSize" Value="15" />
-            <Setter Property="Padding" Value="8,3" />
-            <Setter Property="MinWidth" Value="34" />
-        </Style>
-
         <Style x:Key="CompactButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Padding" Value="7,3" />
             <Setter Property="FontSize" Value="10.5" />
             <Setter Property="Margin" Value="0,0,5,0" />
             <Setter Property="Background" Value="#16212D" />
+        </Style>
+
+        <Style x:Key="IconButton" TargetType="Button" BasedOn="{StaticResource CompactButton}">
+            <Setter Property="FontFamily" Value="Segoe UI Symbol, Segoe UI" />
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="Padding" Value="8,3" />
+            <Setter Property="MinWidth" Value="34" />
         </Style>
 
         <Style x:Key="AmberButton" TargetType="Button">

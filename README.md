@@ -6,9 +6,15 @@
 
 **天琴工作室（Lyra Studio）出品 / 海舟（Lyrazhou）制作**
 
-当前版本：`v261207B`
+当前版本：`v261207C`
 
 版本号规则：`v + YYMMDD + 当日版本序号`，当日序号使用 `A、B、C、D...` 递增。例如同一天的第二个构建版本为 `v261130B`。
+
+## v261207C 更新
+
+- 修复 v261207B 仍无法启动的问题：`App.xaml` 中 `IconButton` 样式通过 `BasedOn="{StaticResource CompactButton}"` 前向引用了尚未定义的 `CompactButton`。WPF 同一资源字典内不支持 `StaticResource` 前向引用，导致 `Application.DoStartup()` 加载资源时抛出 `XamlParseException`，窗口无法创建。
+- 将 `CompactButton` 样式移动到 `IconButton` 之前，样式内容不变；同时对 `App.xaml` 的资源引用顺序做了全量静态审计，确认没有其他前向引用。
+- 此版本为启动阻断缺陷的紧急修复，导播台功能与界面不变。
 
 ## v261207B 更新
 

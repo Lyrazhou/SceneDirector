@@ -131,3 +131,11 @@ SceneDirector 是单机 Windows 场景导播台。管理员和使用者是同一
 - 修复：缩略图任务统一通过 `Task.Run(() => CaptureQueuedAsync(...))` 在线程池执行；缩略图专用 `LibVLC` 改为 `Lazy<LibVLC>`，首次截图时才初始化；批量缩略图从构造函数移到窗口 `Loaded` 事件之后启动。
 - 新增 `%AppData%\SceneDirector\startup.log`，记录 `ctor:begin`、`InitializeComponent`、主 LibVLC、缩略图服务、设置加载、`ctor:ready`、`window:Loaded` 等阶段，便于定位后续启动问题。
 - 导播台功能和 v261207A 的界面/工作流保持不变。
+
+## v261207C XAML 资源前向引用启动崩溃修复
+
+- 现象：v261207B 启动后仍无窗口；`startup.log` 仅记录 `ctor:begin`，`crash-logs` 中出现 `XamlParseException`，提示“无法找到名为 `CompactButton` 的资源”。
+- 根因：`App.xaml` 第 163 行的 `IconButton` 使用 `BasedOn="{StaticResource CompactButton}"`，但 `CompactButton` 定义在第 170 行。WPF 同一 `ResourceDictionary` 内的 `StaticResource` 不支持前向引用，编译期不报错，`Application.DoStartup()` 加载 BAML 时抛出异常，`MainWindow` 尚未来得及创建。
+- 修复：将 `CompactButton` 样式移动到 `IconButton` 之前，样式内容不变；用脚本对 `App.xaml` 全部 32 个资源键及引用顺序做静态审计，确认这是唯一的前向引用。
+- 该缺陷与 v261207B 修复的缩略图线程阻塞无关；v261207B 的线程修复继续保留。
+- 导播台功能与界面不变。
