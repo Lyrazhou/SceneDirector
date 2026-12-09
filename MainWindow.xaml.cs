@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -61,7 +62,20 @@ public partial class MainWindow : Window
     private int _pvwThumbnailSequence;
     private int _pgmThumbnailSequence;
     private int _monitorTick;
-    private bool _updatingPgmAudioSlider;
+    private bool _isRehearsalMode;
+    private DateTime? _rehearsalStartedAt;
+    private MediaPlayer? _pvwPreviewPlayer;
+    private string? _pvwPreviewSceneId;
+    private TimeSpan? _pvwPreviewDuration;
+    private TimeSpan? _pvwSeekPosition;
+    private TimeSpan? _pendingStartPosition;
+    private string? _pendingStartSceneId;
+    private bool _updatingPgmProgress;
+    private bool _updatingPvwProgress;
+    private bool _pgmProgressDragging;
+    private bool _pvwProgressDragging;
+    private readonly DispatcherTimer _mediaProgressTimer;
+    private MediaPlayer? _testAudioPlayer;
     private PresentationWindow? _presentationWindow;
     private OverlayWindow? _overlayWindow;
     private bool _isReturningFromPresentation;
@@ -105,7 +119,8 @@ public partial class MainWindow : Window
         InitializeComponent();
         StartupTrace("ctor:InitializeComponent");
         WindowState = WindowState.Maximized;
-        _libVlc = new LibVLC("--no-video-title-show", "--quiet");
+        _libVlc = new LibVLC("--no-video-title-show");
+        _libVlc.Log += LibVlc_OnLog;
         StartupTrace("ctor:main LibVLC");
         _spotlightTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
         _spotlightTimer.Tick += (_, _) => UpdateSpotlightVisual();
@@ -115,11 +130,14 @@ public partial class MainWindow : Window
         StartupTrace("ctor:thumbnail service");
         _uiTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _uiTimer.Tick += (_, _) => UpdateDashboard();
+        _mediaProgressTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _mediaProgressTimer.Tick += (_, _) => UpdateMediaProgress();
         var savedScenes = _sceneStore.LoadOrCreate(_scenes);
         _scenes.Clear();
         _scenes.AddRange(savedScenes);
         _appSettings = _sceneStore.LoadSettings();
         StartupTrace("ctor:settings");
+        UpdateAudioOutputLabel();
         LoadSafeBackground();
         UpdateShortcutTooltips();
         SceneList.ItemsSource = _scenes;
@@ -132,6 +150,7 @@ public partial class MainWindow : Window
         Loaded += (_, _) =>
         {
             StartupTrace("window:Loaded");
+            _mediaProgressTimer.Start();
             _ = LoadSceneThumbnailsAsync();
         };
         RegisterHotkeys();
@@ -146,6 +165,10 @@ public partial class MainWindow : Window
             _presentationWindow?.Close();
             _overlayWindow?.Close();
             StopAllInternalMedia();
+            StopPvwPreview();
+            _testAudioPlayer?.Dispose();
+            _mediaProgressTimer.Stop();
+            _libVlc.Log -= LibVlc_OnLog;
             _thumbnailService.Dispose();
             _hotkeys.Dispose();
             _libVlc.Dispose();
@@ -196,10 +219,26 @@ public partial class MainWindow : Window
 
     private void OpenAppSettings_OnClick(object sender, RoutedEventArgs e)
     {
-        var dialog = new AppSettingsWindow(_appSettings, _scenes.Select(scene => scene.Shortcut).ToList()) { Owner = this };
+        IReadOnlyList<AudioOutputOption> audioOptions;
+        try
+        {
+            audioOptions = AudioOutputCatalog.Build(_libVlc);
+        }
+        catch (Exception ex)
+        {
+            MediaLogService.Write($"音频输出选项加载失败：{ex.GetType().Name}: {ex.Message}");
+            audioOptions = new List<AudioOutputOption>
+            {
+                new("auto", string.Empty, "系统默认（自动选择）")
+            };
+        }
+
+        var dialog = new AppSettingsWindow(_appSettings, _scenes.Select(scene => scene.Shortcut).ToList(),
+            audioOptions, TestAudioOutput) { Owner = this };
         if (dialog.ShowDialog() != true || dialog.Result is not AppSettings settings) return;
         var previousSettings = _appSettings;
         _appSettings = settings;
+        UpdateAudioOutputLabel();
         UpdateShortcutTooltips();
         RegisterHotkeys();
         if (_spotlightEnabled) UpdateSpotlightVisual();
@@ -210,11 +249,14 @@ public partial class MainWindow : Window
                 $"以下快捷键无法注册，可能已被 Windows 或其他程序占用：\n{failed}\n\n本次设置不会保存，请返回设置窗口更换快捷键。",
                 "快捷键冲突", MessageBoxButton.OK, MessageBoxImage.Warning);
             _appSettings = previousSettings;
+            UpdateAudioOutputLabel();
             UpdateShortcutTooltips();
             RegisterHotkeys();
             return;
         }
+        ApplyAudioSettingsToExistingPlayers();
         SaveConfiguration();
+        StatusText.Text = $"设置已保存 · 音频输出：{AudioOutputCatalog.Describe(_appSettings)}";
     }
 
     private void SaveConfiguration()
@@ -232,6 +274,114 @@ public partial class MainWindow : Window
             MessageBox.Show(this, $"保存场景配置失败：{ex.Message}", "保存失败", MessageBoxButton.OK, MessageBoxImage.Error);
             StatusText.Text = "保存失败，请检查配置目录权限或磁盘空间。";
         }
+    }
+
+    private void UpdateAudioOutputLabel()
+    {
+        AudioOutputText.Text = $"音频：{AudioOutputCatalog.Describe(_appSettings)}";
+    }
+
+    private void LibVlc_OnLog(object? sender, LogEventArgs e)
+    {
+        if (e.Level is not (LogLevel.Warning or LogLevel.Error)) return;
+        MediaLogService.Write($"LibVLC {e.Level} [{e.Module}] {e.Message}");
+    }
+
+    private bool ApplyAudioSettings(MediaPlayer player, string owner)
+    {
+        var applied = AudioOutputCatalog.Apply(player, _appSettings, owner);
+        if (applied) return true;
+
+        // 某些机器的 WASAPI 独占/驱动异常会让首选模块初始化失败。
+        // 自动尝试 DirectSound，仍失败则记录日志，由播放错误提示用户换设备。
+        try
+        {
+            if (player.SetAudioOutput("directsound"))
+            {
+                MediaLogService.Write($"音频输出回退：{owner} 首选模块失败，已切换 directsound");
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            MediaLogService.Write($"音频输出回退失败：{owner} {ex.GetType().Name}: {ex.Message}");
+        }
+        return false;
+    }
+
+    private void ApplyAudioSettingsToExistingPlayers()
+    {
+        if (_audioPlayer is not null) ApplyAudioSettings(_audioPlayer, "PGM音频");
+        foreach (var playback in _videoPlayers.Values)
+            ApplyAudioSettings(playback.Player, "PGM视频");
+        if (_pvwPreviewPlayer is not null) ApplyAudioSettings(_pvwPreviewPlayer, "PVW预览");
+    }
+
+    private void TestAudioOutput(AudioOutputOption option)
+    {
+        try
+        {
+            var path = EnsureTestToneFile();
+            _testAudioPlayer?.Stop();
+            _testAudioPlayer?.Dispose();
+            var player = new MediaPlayer(_libVlc) { Volume = 80 };
+            var testSettings = new AppSettings
+            {
+                AudioOutputModule = option.Module,
+                AudioOutputDevice = option.DeviceId,
+                AudioOutputDeviceName = option.DisplayName
+            };
+            AudioOutputCatalog.Apply(player, testSettings, $"测试音 · {option.DisplayName}");
+            player.EncounteredError += (_, _) =>
+                MediaLogService.Write($"测试音播放失败：{option.DisplayName}");
+            _testAudioPlayer = player;
+            if (!player.Play(new Media(_libVlc, path, FromType.FromPath)))
+            {
+                MediaLogService.Write($"测试音无法开始：{option.DisplayName}");
+                StatusText.Text = $"测试音无法开始：{option.DisplayName}";
+                return;
+            }
+            StatusText.Text = $"正在测试音频输出：{option.DisplayName}（应听到约 1 秒提示音）";
+            MediaLogService.Write($"测试音开始：{option.DisplayName}");
+        }
+        catch (Exception ex)
+        {
+            MediaLogService.Write($"测试音异常：{option.DisplayName} {ex.GetType().Name}: {ex.Message}");
+            StatusText.Text = $"测试音失败：{ex.Message}";
+        }
+    }
+
+    private static string EnsureTestToneFile()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "SceneDirector-test-tone.wav");
+        if (File.Exists(path) && new FileInfo(path).Length > 44) return path;
+
+        const int sampleRate = 44100;
+        const double seconds = 1.2;
+        var sampleCount = (int)(sampleRate * seconds);
+        using var stream = File.Create(path);
+        using var writer = new BinaryWriter(stream);
+        writer.Write("RIFF"u8.ToArray());
+        writer.Write(36 + sampleCount * 2);
+        writer.Write("WAVE"u8.ToArray());
+        writer.Write("fmt "u8.ToArray());
+        writer.Write(16);
+        writer.Write((short)1);
+        writer.Write((short)1);
+        writer.Write(sampleRate);
+        writer.Write(sampleRate * 2);
+        writer.Write((short)2);
+        writer.Write((short)16);
+        writer.Write("data"u8.ToArray());
+        writer.Write(sampleCount * 2);
+        for (var i = 0; i < sampleCount; i++)
+        {
+            var frequency = i < sampleCount / 2 ? 660.0 : 880.0;
+            var fade = Math.Min(1.0, Math.Min(i, sampleCount - i) / (sampleRate * 0.02));
+            var value = (short)(Math.Sin(2 * Math.PI * frequency * i / sampleRate) * short.MaxValue * 0.35 * fade);
+            writer.Write(value);
+        }
+        return path;
     }
 
     private void SetSafeBackground_OnClick(object sender, RoutedEventArgs e)
@@ -272,9 +422,9 @@ public partial class MainWindow : Window
 
     private void ClearAll_OnClick(object sender, RoutedEventArgs e)
     {
-        if (_isPresentationMode)
+        if (_isPresentationMode || _isRehearsalMode)
         {
-            StatusText.Text = "演播进行中，无法清除所有节目。请先结束演播。";
+            StatusText.Text = "演播或彩排进行中，无法清除所有节目。请先结束演播/彩排。";
             return;
         }
         if (MessageBox.Show(this,
@@ -297,6 +447,8 @@ public partial class MainWindow : Window
             HideTextOverlay();
             _isBlackout = false;
             BlackoutOverlay.Visibility = Visibility.Collapsed;
+            PgmBlackoutOverlay.Visibility = Visibility.Collapsed;
+            RehearsalPlaceholder.Visibility = Visibility.Collapsed;
             TitleOverlay.Visibility = Visibility.Collapsed;
             PresentationTitleOverlay.Visibility = Visibility.Collapsed;
             _scenes.Clear();
@@ -309,6 +461,8 @@ public partial class MainWindow : Window
             _sceneHiddenForTransition = null;
             _pendingActivationScene = null;
             _pendingPvwFollowSceneId = null;
+            _pendingStartSceneId = null;
+            _pendingStartPosition = null;
             _pvwDuration = null;
             RefreshSceneList(-1);
             RegisterHotkeys();
@@ -395,6 +549,7 @@ public partial class MainWindow : Window
             if (playback.Player.IsPlaying) playback.Player.Pause();
             else playback.Player.Play();
             StatusText.Text = playback.Player.IsPlaying ? $"视频继续：{video.Name}" : $"视频暂停：{video.Name}";
+            UpdateMediaButtonLabels();
             return;
         }
         StatusText.Text = "PGM 当前没有可暂停的媒体。";
@@ -415,6 +570,7 @@ public partial class MainWindow : Window
             ShowSafeBackground();
             UpdatePgmPanel();
             StatusText.Text = $"视频已停止：{video.Name}";
+            UpdateMediaButtonLabels();
             return;
         }
         StatusText.Text = "PGM 当前没有可停止的媒体。";
@@ -437,9 +593,150 @@ public partial class MainWindow : Window
                 playback.Player.Pause();
             }
             StatusText.Text = $"视频已回到初始帧：{video.Name}";
+            UpdateMediaButtonLabels();
             return;
         }
         StatusText.Text = "PGM 当前没有可回起点的媒体。";
+    }
+
+    private void PgmProgress_OnDragStart(object sender, MouseButtonEventArgs e) => _pgmProgressDragging = true;
+
+    private void PgmProgress_OnDragEnd(object sender, System.Windows.Input.MouseEventArgs e) => _pgmProgressDragging = false;
+
+    private void PvwProgress_OnDragStart(object sender, MouseButtonEventArgs e) => _pvwProgressDragging = true;
+
+    private void PvwProgress_OnDragEnd(object sender, System.Windows.Input.MouseEventArgs e) => _pvwProgressDragging = false;
+
+    private void PgmProgress_OnValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_updatingPgmProgress) return;
+        var position = TimeSpan.FromSeconds(Math.Max(0, e.NewValue));
+        try
+        {
+            if (_activeAudioScene is not null && _audioPlayer is not null)
+            {
+                _audioPlayer.Time = (long)position.TotalMilliseconds;
+            }
+            else if (_activeVisualScene is { IsVideoScene: true } video &&
+                     _videoPlayers.TryGetValue(video.Id, out var playback))
+            {
+                playback.Player.Time = (long)position.TotalMilliseconds;
+            }
+            else
+            {
+                return;
+            }
+            UpdatePgmProgressDisplay(position, GetActivePgmDuration());
+            StatusText.Text = $"PGM 已定位到 {FormatClock(position)}。";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"PGM 定位失败：{ex.Message}";
+        }
+    }
+
+    private TimeSpan GetActivePgmDuration()
+    {
+        if (_activeAudioScene is not null && _audioPlayer is not null)
+            return TimeSpan.FromMilliseconds(Math.Max(0, _audioPlayer.Length));
+        if (_activeVisualScene is { IsVideoScene: true } video &&
+            _videoPlayers.TryGetValue(video.Id, out var playback))
+            return TimeSpan.FromMilliseconds(Math.Max(0, playback.Player.Length));
+        return TimeSpan.Zero;
+    }
+
+    private void UpdatePgmProgressDisplay(TimeSpan time, TimeSpan duration)
+    {
+        if (duration < time) duration = time;
+        _updatingPgmProgress = true;
+        PgmProgressSlider.Maximum = Math.Max(1, duration.TotalSeconds);
+        PgmProgressSlider.Value = Math.Clamp(time.TotalSeconds, 0, PgmProgressSlider.Maximum);
+        PgmProgressTime.Text = $"{FormatClock(time)} / {(duration > TimeSpan.Zero ? FormatClock(duration) : "00:00:00")}";
+        _updatingPgmProgress = false;
+    }
+
+    private void UpdateMediaProgress()
+    {
+        if (!_pgmProgressDragging && !PgmProgressSlider.IsMouseCaptureWithin)
+        {
+            var hasPgmMedia = _activeAudioScene is not null || _activeVisualScene is { IsVideoScene: true };
+            if (hasPgmMedia)
+            {
+                TimeSpan time;
+                TimeSpan duration;
+                if (_activeAudioScene is not null && _audioPlayer is not null)
+                {
+                    time = TimeSpan.FromMilliseconds(Math.Max(0, _audioPlayer.Time));
+                    duration = TimeSpan.FromMilliseconds(Math.Max(0, _audioPlayer.Length));
+                }
+                else if (_activeVisualScene is { IsVideoScene: true } video &&
+                         _videoPlayers.TryGetValue(video.Id, out var playback))
+                {
+                    time = TimeSpan.FromMilliseconds(Math.Max(0, playback.Player.Time));
+                    duration = TimeSpan.FromMilliseconds(Math.Max(0, playback.Player.Length));
+                }
+                else
+                {
+                    time = TimeSpan.Zero;
+                    duration = TimeSpan.Zero;
+                }
+                UpdatePgmProgressDisplay(time, duration);
+            }
+            else
+            {
+                UpdatePgmProgressDisplay(TimeSpan.Zero, TimeSpan.Zero);
+            }
+        }
+
+        if (_pvwPreviewPlayer is not null && !_pvwProgressDragging && !PvwProgressSlider.IsMouseCaptureWithin)
+        {
+            var time = TimeSpan.FromMilliseconds(Math.Max(0, _pvwPreviewPlayer.Time));
+            var duration = _pvwPreviewPlayer.Length > 0
+                ? TimeSpan.FromMilliseconds(_pvwPreviewPlayer.Length)
+                : _pvwPreviewDuration ?? _pvwDuration ?? TimeSpan.Zero;
+            _pvwPreviewDuration = duration > TimeSpan.Zero ? duration : _pvwPreviewDuration;
+            _pvwSeekPosition = time;
+            UpdatePvwProgressDisplay(time, duration);
+        }
+        else if (_pvwScene is { IsMediaScene: true } && IsSceneOnAir(_pvwScene) &&
+                 !_pvwProgressDragging && !PvwProgressSlider.IsMouseCaptureWithin)
+        {
+            TimeSpan time;
+            TimeSpan duration;
+            if (_activeAudioScene?.Id == _pvwScene.Id && _audioPlayer is not null)
+            {
+                time = TimeSpan.FromMilliseconds(Math.Max(0, _audioPlayer.Time));
+                duration = TimeSpan.FromMilliseconds(Math.Max(0, _audioPlayer.Length));
+            }
+            else if (_videoPlayers.TryGetValue(_pvwScene.Id, out var playback))
+            {
+                time = TimeSpan.FromMilliseconds(Math.Max(0, playback.Player.Time));
+                duration = TimeSpan.FromMilliseconds(Math.Max(0, playback.Player.Length));
+            }
+            else
+            {
+                time = TimeSpan.Zero;
+                duration = _pvwDuration ?? TimeSpan.Zero;
+            }
+            _pvwSeekPosition = time;
+            UpdatePvwProgressDisplay(time, duration);
+        }
+
+        UpdateMediaButtonLabels();
+    }
+
+    private void UpdateMediaButtonLabels()
+    {
+        var pgmPlaying = _activeAudioScene is not null && _audioPlayer?.IsPlaying == true ||
+                         _activeVisualScene is { IsVideoScene: true } video &&
+                         _videoPlayers.TryGetValue(video.Id, out var pgmPlayback) && pgmPlayback.Player.IsPlaying;
+        PgmPauseButton.Content = pgmPlaying ? "⏸" : "▶";
+
+        var pvwPlaying = _pvwPreviewPlayer?.IsPlaying == true ||
+                         _pvwScene is not null && _activeAudioScene?.Id == _pvwScene.Id && _audioPlayer?.IsPlaying == true ||
+                         _pvwScene is not null && _videoPlayers.TryGetValue(_pvwScene.Id, out var pvwPlayback) &&
+                         pvwPlayback.Player.IsPlaying;
+        PvwPauseButton.Content = pvwPlaying ? "⏸" : "▶";
     }
 
     private void PgmFrameBack_OnClick(object sender, RoutedEventArgs e) =>
@@ -449,10 +746,10 @@ public partial class MainWindow : Window
         StepVideoFrame(_activeVisualScene, 1);
 
     private void PvwFrameBack_OnClick(object sender, RoutedEventArgs e) =>
-        StepVideoFrame(_pvwScene, -1);
+        StepPvwFrame(-1);
 
     private void PvwFrameForward_OnClick(object sender, RoutedEventArgs e) =>
-        StepVideoFrame(_pvwScene, 1);
+        StepPvwFrame(1);
 
     private void StepVideoFrame(SceneDefinition? scene, int direction)
     {
@@ -532,7 +829,7 @@ public partial class MainWindow : Window
         PresentationCaptureButton.ToolTip = $"截屏：{_appSettings.CaptureScreenShortcut}";
         PvwPushArrowButton.ToolTip = $"将当前 PVW 推入 PGM：{_appSettings.PushPreviewShortcut}";
         PvwPushHint.Text = $"{_appSettings.PushPreviewShortcut} / 左侧箭头推入";
-        SetAsNextButton.ToolTip = "将当前 PVW 设为当前 PGM 节目的下一节目；不会立即推入";
+        PvwSetNextArrowButton.ToolTip = "将当前 PVW 设为当前 PGM 节目的下一节目；不会立即推入";
         PresentationBlackoutFallbackButton.ToolTip = $"快捷键 {_appSettings.BlackoutShortcut} 注册失败时的备用黑场按钮";
         PresentationReturnFallbackButton.ToolTip = $"快捷键 {_appSettings.ReturnToDirectorShortcut} 注册失败时的备用返回按钮";
         BlackoutReturnFallbackButton.ToolTip = $"快捷键 {_appSettings.ReturnToDirectorShortcut} 注册失败时，点击返回导播台";
@@ -839,6 +1136,59 @@ public partial class MainWindow : Window
             throw new InvalidDataException("黑场与返回导播台快捷键重复。");
     }
 
+    private void Rehearsal_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (_isRehearsalMode)
+        {
+            StopRehearsal();
+            return;
+        }
+        if (_isPresentationMode)
+        {
+            StatusText.Text = "演播进行中，无法进入本机彩排。请先结束演播。";
+            return;
+        }
+        StartRehearsal();
+    }
+
+    private void StartRehearsal()
+    {
+        _isBlackout = false;
+        BlackoutOverlay.Visibility = Visibility.Collapsed;
+        _isRehearsalMode = true;
+        _rehearsalStartedAt = DateTime.Now;
+        RehearsalBadge.Visibility = Visibility.Visible;
+        RehearsalButton.Content = "结束彩排";
+        StartPresentationButton.IsEnabled = false;
+        ClearAllButton.IsEnabled = false;
+        PgmBlackoutOverlay.Visibility = Visibility.Collapsed;
+        UpdateDashboard();
+        UpdatePgmPanel();
+        StatusText.Text = "本机彩排中：所有媒体只在 PGM 窗口输出，不占用扩展屏；再次点击“结束彩排”退出。";
+    }
+
+    private void StopRehearsal()
+    {
+        if (!_isRehearsalMode) return;
+        _isRehearsalMode = false;
+        _rehearsalStartedAt = null;
+        RehearsalBadge.Visibility = Visibility.Collapsed;
+        RehearsalButton.Content = "本机彩排";
+        StartPresentationButton.IsEnabled = true;
+        ClearAllButton.IsEnabled = true;
+        RehearsalPlaceholder.Visibility = Visibility.Collapsed;
+        StopPvwPreview();
+        StopAllInternalMedia();
+        ClearRuntimeProgramState();
+        _isBlackout = false;
+        BlackoutOverlay.Visibility = Visibility.Collapsed;
+        PgmBlackoutOverlay.Visibility = Visibility.Collapsed;
+        ShowSafeBackground();
+        UpdateDashboard();
+        UpdatePgmPanel();
+        StatusText.Text = "已结束本机彩排，媒体已全部停止。";
+    }
+
     private void StartPresentation_OnClick(object sender, RoutedEventArgs e)
     {
         if (_isPresentationMode)
@@ -847,6 +1197,11 @@ public partial class MainWindow : Window
                     "结束演播", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                 return;
             ReturnToDirector();
+            return;
+        }
+        if (_isRehearsalMode)
+        {
+            StatusText.Text = "正在本机彩排，请先点击“结束彩排”，再开始正式演播。";
             return;
         }
         _isPresentationMode = true;
@@ -867,6 +1222,7 @@ public partial class MainWindow : Window
         MarkerCanvas.IsHitTestVisible = false;
         MarkerCanvas.Children.Clear();
         UpdateToolButtonLabels();
+        RehearsalPlaceholder.Visibility = Visibility.Collapsed;
 
         _presentationWindow = new PresentationWindow { Owner = this, Topmost = true };
         _presentationWindow.OutputClosed += PresentationWindow_OnClosed;
@@ -900,6 +1256,11 @@ public partial class MainWindow : Window
 
     private void ReturnToDirector()
     {
+        if (_isRehearsalMode)
+        {
+            StopRehearsal();
+            return;
+        }
         if (!_isPresentationMode) return;
         var restoreAfterBlackout = _isBlackout;
         _isBlackout = false;
@@ -921,6 +1282,9 @@ public partial class MainWindow : Window
         MarkerCanvas.IsHitTestVisible = false;
         MarkerCanvas.Children.Clear();
         UpdateToolButtonLabels();
+        StopPvwPreview();
+        StopAllInternalMedia();
+        ClearRuntimeProgramState();
 
         _isReturningFromPresentation = true;
         if (_presentationWindow is not null)
@@ -948,7 +1312,9 @@ public partial class MainWindow : Window
         MediaFrame.BorderThickness = new Thickness(1);
         StartPresentationButton.Content = "演播开始！";
         ClearAllButton.IsEnabled = true;
+        PgmBlackoutOverlay.Visibility = Visibility.Collapsed;
         Activate();
+        UpdateDashboard();
         UpdatePgmPanel();
         if (restoreAfterBlackout)
         {
@@ -971,8 +1337,13 @@ public partial class MainWindow : Window
 
     private void PreviewScene(SceneDefinition scene)
     {
+        StopPvwPreview();
         _pvwScene = scene;
         _pvwDuration = null;
+        _pvwPreviewDuration = null;
+        _pvwSeekPosition = null;
+        _pendingStartPosition = null;
+        _pendingStartSceneId = null;
         PvwPreviewAspect.AspectRatio = GetSceneAspectRatio(scene);
         PvwVolumeSlider.Value = scene.Volume;
         PvwSceneTitle.Text = scene.Name;
@@ -982,13 +1353,25 @@ public partial class MainWindow : Window
         PvwPlaceholderText.Visibility = Visibility.Collapsed;
         PvwThumbnail.Source = null;
         PvwThumbnail.Visibility = Visibility.Collapsed;
+        PvwVideoView.Visibility = Visibility.Collapsed;
         PvwTextPreview.Visibility = Visibility.Collapsed;
         PvwTextPreview.Text = string.Empty;
+        PvwProgressPanel.Visibility = scene.IsMediaScene ? Visibility.Visible : Visibility.Collapsed;
+        UpdatePvwProgressDisplay(TimeSpan.Zero, null);
 
         var sequence = ++_pvwThumbnailSequence;
         if (scene.IsMediaScene) _ = LoadDurationAsync(scene, sequence);
         if (scene.IsVideoScene)
-            _ = LoadThumbnailAsync(scene, sequence, PvwThumbnail, PvwPlaceholderText, () => _pvwThumbnailSequence);
+        {
+            if (IsSceneOnAir(scene))
+                _ = LoadThumbnailAsync(scene, sequence, PvwThumbnail, PvwPlaceholderText, () => _pvwThumbnailSequence);
+            else
+                StartPvwPreview(scene);
+        }
+        else if (scene.IsAudioScene)
+        {
+            if (!IsSceneOnAir(scene)) StartPvwPreview(scene);
+        }
         else if (scene.SourceKind == SceneSourceKind.Image)
             ShowImageThumbnail(scene.Source, PvwThumbnail, PvwPlaceholderText);
         else if (scene.SourceKind == SceneSourceKind.Text)
@@ -1001,6 +1384,215 @@ public partial class MainWindow : Window
             PvwPlaceholderText.Text = DescribeKind(scene);
             PvwPlaceholderText.Visibility = Visibility.Visible;
         }
+        UpdateMediaButtonLabels();
+    }
+
+    private void StartPvwPreview(SceneDefinition scene, bool startPaused = true)
+    {
+        if (!scene.IsMediaScene) return;
+        try
+        {
+            var path = Path.GetFullPath(scene.Source);
+            if (!File.Exists(path))
+            {
+                PvwPlaceholderText.Text = "媒体文件不存在";
+                PvwPlaceholderText.Visibility = Visibility.Visible;
+                return;
+            }
+
+            var cue = _pvwSeekPosition ?? TimeSpan.Zero;
+            var player = new MediaPlayer(_libVlc) { Volume = ToVlcVolume(scene.Volume) };
+            ApplyAudioSettings(player, "PVW预览");
+            player.EncounteredError += (_, _) => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                MediaLogService.Write($"PVW 预览播放失败：{scene.Source}");
+                if (_pvwScene?.Id == scene.Id)
+                {
+                    PvwPlaceholderText.Text = "PVW 预览无法播放，可推入 PGM 重试";
+                    PvwPlaceholderText.Visibility = Visibility.Visible;
+                }
+            }));
+            player.EndReached += (_, _) => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!ReferenceEquals(_pvwPreviewPlayer, player)) return;
+                var end = player.Length > 0
+                    ? TimeSpan.FromMilliseconds(player.Length)
+                    : _pvwPreviewDuration ?? TimeSpan.Zero;
+                _pvwSeekPosition = end;
+                UpdatePvwProgressDisplay(end, end);
+                UpdateMediaButtonLabels();
+            }));
+
+            var initialized = false;
+            player.Playing += (_, _) =>
+            {
+                if (initialized) return;
+                initialized = true;
+                try
+                {
+                    if (cue > TimeSpan.Zero) player.Time = (long)cue.TotalMilliseconds;
+                    if (startPaused) player.Pause();
+                    if (scene.IsVideoScene)
+                    {
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (!ReferenceEquals(_pvwPreviewPlayer, player)) return;
+                            PvwVideoView.Visibility = Visibility.Visible;
+                            PvwPlaceholderText.Visibility = Visibility.Collapsed;
+                        }));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    MediaLogService.Write($"PVW 首帧定格失败：{ex.GetType().Name}: {ex.Message}");
+                }
+            };
+
+            _pvwPreviewPlayer = player;
+            _pvwPreviewSceneId = scene.Id;
+            PvwVideoView.MediaPlayer = player;
+            PvwVideoView.Visibility = scene.IsVideoScene ? Visibility.Visible : Visibility.Collapsed;
+            PvwThumbnail.Visibility = Visibility.Collapsed;
+            PvwTextPreview.Visibility = Visibility.Collapsed;
+            PvwPlaceholderText.Text = scene.IsVideoScene ? "正在载入预览…" : "音频预览已就绪 · 点击 ▶ 预听";
+            PvwPlaceholderText.Visibility = Visibility.Visible;
+
+            if (!player.Play(new Media(_libVlc, path, FromType.FromPath)))
+            {
+                MediaLogService.Write($"PVW 预览无法开始：{path}");
+                StopPvwPreview();
+                PvwPlaceholderText.Text = "PVW 预览无法开始，可推入 PGM 重试";
+                PvwPlaceholderText.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                MediaLogService.Write($"PVW 预览开始：{path} · 输出={AudioOutputCatalog.Describe(_appSettings)} · " +
+                                      $"volume={player.Volume}");
+            }
+        }
+        catch (Exception ex)
+        {
+            MediaLogService.Write($"PVW 预览异常：{scene.Source} {ex.GetType().Name}: {ex.Message}");
+            StopPvwPreview();
+            PvwPlaceholderText.Text = $"PVW 预览失败：{Shorten(ex.Message, 60)}";
+            PvwPlaceholderText.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void StopPvwPreview()
+    {
+        var player = _pvwPreviewPlayer;
+        _pvwPreviewPlayer = null;
+        _pvwPreviewSceneId = null;
+        if (player is not null)
+        {
+            try
+            {
+                player.Stop();
+                player.Dispose();
+            }
+            catch (Exception ex)
+            {
+                MediaLogService.Write($"PVW 预览释放异常：{ex.GetType().Name}: {ex.Message}");
+            }
+        }
+        PvwVideoView.MediaPlayer = null;
+        PvwVideoView.Visibility = Visibility.Collapsed;
+    }
+
+    private void UpdatePvwProgressDisplay(TimeSpan time, TimeSpan? duration)
+    {
+        var length = duration ?? _pvwPreviewDuration ?? _pvwDuration ?? TimeSpan.Zero;
+        if (length < time) length = time;
+        _updatingPvwProgress = true;
+        PvwProgressSlider.Maximum = Math.Max(1, length.TotalSeconds);
+        PvwProgressSlider.Value = Math.Clamp(time.TotalSeconds, 0, PvwProgressSlider.Maximum);
+        PvwProgressTime.Text = $"{FormatClock(time)} / {(length > TimeSpan.Zero ? FormatClock(length) : "00:00:00")}";
+        _updatingPvwProgress = false;
+    }
+
+    private void SeekPvwPreview(TimeSpan position)
+    {
+        if (_pvwScene is null) return;
+        _pvwSeekPosition = position;
+        if (_pvwPreviewPlayer is not null)
+        {
+            try
+            {
+                _pvwPreviewPlayer.Pause();
+                _pvwPreviewPlayer.Time = Math.Max(0, (long)position.TotalMilliseconds);
+            }
+            catch (Exception ex)
+            {
+                MediaLogService.Write($"PVW 定位失败：{ex.GetType().Name}: {ex.Message}");
+            }
+        }
+        else if (IsSceneOnAir(_pvwScene))
+        {
+            try
+            {
+                if (_activeAudioScene?.Id == _pvwScene.Id && _audioPlayer is not null)
+                    _audioPlayer.Time = Math.Max(0, (long)position.TotalMilliseconds);
+                else if (_videoPlayers.TryGetValue(_pvwScene.Id, out var playback))
+                    playback.Player.Time = Math.Max(0, (long)position.TotalMilliseconds);
+            }
+            catch (Exception ex)
+            {
+                MediaLogService.Write($"PVW 同步 PGM 定位失败：{ex.GetType().Name}: {ex.Message}");
+            }
+        }
+        UpdatePvwProgressDisplay(position, _pvwPreviewDuration ?? _pvwDuration);
+        UpdateMediaButtonLabels();
+        StatusText.Text = $"PVW 已定格在 {FormatClock(position)}；推入 PGM 后从此处继续。";
+    }
+
+    private void StepPvwFrame(int direction)
+    {
+        if (_pvwPreviewPlayer is not { } player)
+        {
+            StepVideoFrame(_pvwScene, direction);
+            return;
+        }
+        try
+        {
+            player.Pause();
+            if (direction > 0)
+            {
+                player.NextFrame();
+            }
+            else
+            {
+                var fps = player.Fps > 0 ? player.Fps : 25;
+                var step = (long)Math.Max(1, Math.Round(1000.0 / fps));
+                player.Time = Math.Max(0, player.Time - step);
+            }
+            _pvwSeekPosition = TimeSpan.FromMilliseconds(Math.Max(0, player.Time));
+            UpdatePvwProgressDisplay(_pvwSeekPosition.Value, _pvwPreviewDuration);
+            UpdateMediaButtonLabels();
+            StatusText.Text = direction > 0
+                ? $"PVW 前进一帧：{_pvwScene?.Name}"
+                : $"PVW 后退一帧：{_pvwScene?.Name}";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"PVW 逐帧操作失败：{ex.Message}";
+        }
+    }
+
+    private void SetPendingStartPosition(SceneDefinition scene, TimeSpan position)
+    {
+        _pendingStartSceneId = scene.Id;
+        _pendingStartPosition = position;
+    }
+
+    private TimeSpan? TakePendingStartPosition(SceneDefinition scene)
+    {
+        if (!string.Equals(_pendingStartSceneId, scene.Id, StringComparison.OrdinalIgnoreCase))
+            return null;
+        var position = _pendingStartPosition;
+        _pendingStartSceneId = null;
+        _pendingStartPosition = null;
+        return position;
     }
 
     private async Task LoadThumbnailAsync(SceneDefinition scene, int sequence, System.Windows.Controls.Image target,
@@ -1463,6 +2055,18 @@ public partial class MainWindow : Window
             StatusText.Text = $"该节目已在 PGM：{_pvwScene.Name}";
             return;
         }
+        if (_pvwScene.IsMediaScene && _pvwPreviewPlayer is not null)
+        {
+            var position = _pvwPreviewPlayer.IsPlaying
+                ? TimeSpan.FromMilliseconds(Math.Max(0, _pvwPreviewPlayer.Time))
+                : _pvwSeekPosition ?? TimeSpan.FromMilliseconds(Math.Max(0, _pvwPreviewPlayer.Time));
+            SetPendingStartPosition(_pvwScene, position);
+        }
+        else if (_pvwScene.IsMediaScene && _pvwSeekPosition is { } cue)
+        {
+            SetPendingStartPosition(_pvwScene, cue);
+        }
+        StopPvwPreview();
         ActivateScene(_pvwScene);
     }
 
@@ -1480,6 +2084,7 @@ public partial class MainWindow : Window
         {
             _audioPlayer.Pause();
             StatusText.Text = _audioPlayer.IsPlaying ? $"音频继续：{scene.Name}" : $"音频暂停：{scene.Name}";
+            UpdateMediaButtonLabels();
             return;
         }
         if (_videoPlayers.TryGetValue(scene.Id, out var playback))
@@ -1487,6 +2092,7 @@ public partial class MainWindow : Window
             if (playback.Player.IsPlaying) playback.Player.Pause();
             else playback.Player.Play();
             StatusText.Text = playback.Player.IsPlaying ? $"视频继续：{scene.Name}" : $"视频暂停：{scene.Name}";
+            UpdateMediaButtonLabels();
             return;
         }
         StatusText.Text = $"“{scene.Name}”尚未播放，请先推入后再控制。";
@@ -1500,6 +2106,7 @@ public partial class MainWindow : Window
             StopAudioPlayer();
             UpdatePgmPanel();
             StatusText.Text = $"音频已停止：{scene.Name}";
+            UpdateMediaButtonLabels();
             return;
         }
         if (_videoPlayers.TryGetValue(scene.Id, out var playback))
@@ -1513,6 +2120,7 @@ public partial class MainWindow : Window
             }
             UpdatePgmPanel();
             StatusText.Text = $"视频已停止：{scene.Name}";
+            UpdateMediaButtonLabels();
             return;
         }
         StatusText.Text = $"“{scene.Name}”当前没有可停止的播放。";
@@ -1525,6 +2133,7 @@ public partial class MainWindow : Window
         {
             _audioPlayer.Time = 0;
             StatusText.Text = $"音频已回到起点：{scene.Name}";
+            UpdateMediaButtonLabels();
             return;
         }
         if (_videoPlayers.TryGetValue(scene.Id, out var playback))
@@ -1537,6 +2146,7 @@ public partial class MainWindow : Window
                 playback.Player.Pause();
             }
             StatusText.Text = $"视频已回到初始帧：{scene.Name}";
+            UpdateMediaButtonLabels();
             return;
         }
         StatusText.Text = $"“{scene.Name}”尚未播放，请先推入后再控制。";
@@ -1553,12 +2163,6 @@ public partial class MainWindow : Window
             var audible = _activeVisualScene?.Id == scene.Id || scene.VideoAudioToBus;
             playback.Player.Volume = audible ? ToVlcVolume(scene.Volume) : 0;
         }
-        if (_activeAudioScene?.Id == scene.Id && !_updatingPgmAudioSlider)
-        {
-            _updatingPgmAudioSlider = true;
-            PgmAudioSlider.Value = scene.Volume;
-            _updatingPgmAudioSlider = false;
-        }
     }
 
     private void PgmAudioPause_OnClick(object sender, RoutedEventArgs e)
@@ -1568,6 +2172,7 @@ public partial class MainWindow : Window
         StatusText.Text = _audioPlayer.IsPlaying
             ? $"音频继续：{_activeAudioScene.Name}"
             : $"音频暂停：{_activeAudioScene.Name}";
+        UpdateMediaButtonLabels();
     }
 
     private void PgmAudioStop_OnClick(object sender, RoutedEventArgs e)
@@ -1577,6 +2182,7 @@ public partial class MainWindow : Window
         StopAudioPlayer();
         UpdatePgmPanel();
         StatusText.Text = $"音频已停止：{name}";
+        UpdateMediaButtonLabels();
     }
 
     private void PgmAudioRewind_OnClick(object sender, RoutedEventArgs e)
@@ -1584,13 +2190,7 @@ public partial class MainWindow : Window
         if (_audioPlayer is null || _activeAudioScene is null) return;
         _audioPlayer.Time = 0;
         StatusText.Text = $"音频已回到起点：{_activeAudioScene.Name}";
-    }
-
-    private void PgmAudioVolume_OnValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (_updatingPgmAudioSlider || _activeAudioScene is null || _audioPlayer is null) return;
-        _activeAudioScene.Volume = e.NewValue;
-        _audioPlayer.Volume = ToVlcVolume(e.NewValue);
+        UpdateMediaButtonLabels();
     }
 
     private void PvwVolume_OnValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1604,15 +2204,43 @@ public partial class MainWindow : Window
             var audible = _activeVisualScene?.Id == _pvwScene.Id || _pvwScene.VideoAudioToBus;
             playback.Player.Volume = audible ? ToVlcVolume(e.NewValue) : 0;
         }
+        if (_pvwPreviewPlayer is not null)
+            _pvwPreviewPlayer.Volume = ToVlcVolume(e.NewValue);
+    }
+
+    private void PvwProgress_OnValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_updatingPvwProgress) return;
+        SeekPvwPreview(TimeSpan.FromSeconds(Math.Max(0, e.NewValue)));
     }
 
     private void PvwPause_OnClick(object sender, RoutedEventArgs e)
     {
         if (_pvwScene is null) return;
+        if (_pvwPreviewPlayer is not null)
+        {
+            if (_pvwPreviewPlayer.IsPlaying)
+            {
+                _pvwPreviewPlayer.Pause();
+                _pvwSeekPosition = TimeSpan.FromMilliseconds(Math.Max(0, _pvwPreviewPlayer.Time));
+                StatusText.Text = $"PVW 预览暂停：{_pvwScene.Name}";
+            }
+            else
+            {
+                if (_pvwPreviewPlayer.Length > 0 &&
+                    _pvwPreviewPlayer.Time >= _pvwPreviewPlayer.Length - 500)
+                    _pvwPreviewPlayer.Time = 0;
+                _pvwPreviewPlayer.Play();
+                StatusText.Text = $"PVW 预览播放：{_pvwScene.Name}（可拖动进度条定位）";
+            }
+            UpdateMediaButtonLabels();
+            return;
+        }
         if (_pvwScene.IsAudioScene && _activeAudioScene?.Id == _pvwScene.Id && _audioPlayer is not null)
         {
             _audioPlayer.Pause();
             StatusText.Text = _audioPlayer.IsPlaying ? $"音频继续：{_pvwScene.Name}" : $"音频暂停：{_pvwScene.Name}";
+            UpdateMediaButtonLabels();
             return;
         }
         if (_videoPlayers.TryGetValue(_pvwScene.Id, out var playback))
@@ -1620,19 +2248,41 @@ public partial class MainWindow : Window
             if (playback.Player.IsPlaying) playback.Player.Pause();
             else playback.Player.Play();
             StatusText.Text = playback.Player.IsPlaying ? $"视频继续：{_pvwScene.Name}" : $"视频暂停：{_pvwScene.Name}";
+            UpdateMediaButtonLabels();
             return;
         }
-        StatusText.Text = $"PVW 静态首帧预览：{_pvwScene.Name}；推入 PGM 后即可播放或暂停。";
+        if (_pvwScene.IsMediaScene)
+        {
+            StartPvwPreview(_pvwScene, startPaused: false);
+            StatusText.Text = $"PVW 预览播放：{_pvwScene.Name}";
+            UpdateMediaButtonLabels();
+            return;
+        }
+        StatusText.Text = $"“{_pvwScene.Name}”不是可播放的媒体节目。";
     }
 
     private void PvwStop_OnClick(object sender, RoutedEventArgs e)
     {
         if (_pvwScene is null) return;
+        if (_pvwPreviewPlayer is not null)
+        {
+            var name = _pvwScene.Name;
+            StopPvwPreview();
+            _pvwSeekPosition = TimeSpan.Zero;
+            PvwThumbnail.Visibility = Visibility.Collapsed;
+            PvwPlaceholderText.Text = "预览已停止 · 按 ▶ 重新载入";
+            PvwPlaceholderText.Visibility = Visibility.Visible;
+            UpdatePvwProgressDisplay(TimeSpan.Zero, _pvwDuration);
+            UpdateMediaButtonLabels();
+            StatusText.Text = $"PVW 预览已停止：{name}";
+            return;
+        }
         if (_pvwScene.IsAudioScene && _activeAudioScene?.Id == _pvwScene.Id)
         {
             StopAudioPlayer();
             UpdatePgmPanel();
             StatusText.Text = $"音频已停止：{_pvwScene.Name}";
+            UpdateMediaButtonLabels();
             return;
         }
         if (_videoPlayers.TryGetValue(_pvwScene.Id, out var playback))
@@ -1646,6 +2296,7 @@ public partial class MainWindow : Window
             }
             UpdatePgmPanel();
             StatusText.Text = $"视频已停止：{_pvwScene.Name}";
+            UpdateMediaButtonLabels();
             return;
         }
         StatusText.Text = $"“{_pvwScene.Name}”当前没有可停止的播放。";
@@ -1654,10 +2305,17 @@ public partial class MainWindow : Window
     private void PvwRewind_OnClick(object sender, RoutedEventArgs e)
     {
         if (_pvwScene is null) return;
+        if (_pvwPreviewPlayer is not null)
+        {
+            SeekPvwPreview(TimeSpan.Zero);
+            StatusText.Text = $"PVW 已回到起点并定格：{_pvwScene.Name}";
+            return;
+        }
         if (_pvwScene.IsAudioScene && _activeAudioScene?.Id == _pvwScene.Id && _audioPlayer is not null)
         {
             _audioPlayer.Time = 0;
             StatusText.Text = $"音频已回到起点：{_pvwScene.Name}";
+            UpdateMediaButtonLabels();
             return;
         }
         if (_videoPlayers.TryGetValue(_pvwScene.Id, out var playback))
@@ -1670,36 +2328,33 @@ public partial class MainWindow : Window
                 playback.Player.Pause();
             }
             StatusText.Text = $"视频已回到初始帧：{_pvwScene.Name}";
+            UpdateMediaButtonLabels();
             return;
         }
-        StatusText.Text = $"“{_pvwScene.Name}”尚未播放，推入后将从头播放。";
+        if (_pvwScene.IsMediaScene)
+        {
+            _pvwSeekPosition = TimeSpan.Zero;
+            UpdatePvwProgressDisplay(TimeSpan.Zero, _pvwDuration);
+            StatusText.Text = $"“{_pvwScene.Name}”已复位；推入后将从头播放。";
+            return;
+        }
+        StatusText.Text = $"“{_pvwScene.Name}”不是可播放的媒体节目。";
     }
 
     private void UpdateDashboard()
     {
         ClockText.Text = DateTime.Now.ToString("HH:mm:ss");
-        ShowTimeText.Text = _isPresentationMode && _presentationStartedAt is { } started
-            ? FormatClock(DateTime.Now - started)
-            : "00:00:00";
+        var started = _isPresentationMode ? _presentationStartedAt
+            : _isRehearsalMode ? _rehearsalStartedAt
+            : null;
+        ShowTimeText.Text = started is { } start ? FormatClock(DateTime.Now - start) : "00:00:00";
         _monitorTick++;
         if (_monitorTick % 2 == 0) _systemMonitor.Refresh();
         CpuText.Text = $"{_systemMonitor.CpuPercent}%";
         MemoryText.Text = $"{_systemMonitor.MemoryPercent}%";
         CpuText.Foreground = LoadBrush(_systemMonitor.CpuPercent);
         MemoryText.Foreground = LoadBrush(_systemMonitor.MemoryPercent);
-        UpdatePgmAudioProgress();
-    }
-
-    private void UpdatePgmAudioProgress()
-    {
-        if (_audioPlayer is null || _activeAudioScene is null)
-        {
-            PgmAudioTime.Text = "00:00 / 00:00";
-            return;
-        }
-        var time = TimeSpan.FromMilliseconds(Math.Max(0, _audioPlayer.Time));
-        var length = TimeSpan.FromMilliseconds(Math.Max(0, _audioPlayer.Length));
-        PgmAudioTime.Text = $"{FormatClock(time)} / {FormatClock(length)}";
+        UpdateMediaProgress();
     }
 
     private static string FormatClock(TimeSpan value)
@@ -1712,18 +2367,15 @@ public partial class MainWindow : Window
     {
         var thumbnailSequence = ++_pgmThumbnailSequence;
         var visual = _activeVisualScene;
+        UpdateMediaButtonLabels();
+        PgmBlackoutOverlay.Visibility = _isBlackout && !_isPresentationMode
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        if (visual is null || visual.SourceKind is not (SceneSourceKind.ExternalWindow or SceneSourceKind.Application))
+            RehearsalPlaceholder.Visibility = Visibility.Collapsed;
         PgmPreviewAspect.AspectRatio = GetSceneAspectRatio(visual);
         PgmTitleText.Text = $"画面：{visual?.Name ?? "保底"} ｜ 音频：{_activeAudioScene?.Name ?? "无"}";
         UpdatePgmNextScenePanel();
-
-        var audio = _activeAudioScene;
-        PgmAudioControls.Visibility = audio is null ? Visibility.Collapsed : Visibility.Visible;
-        if (audio is not null)
-        {
-            _updatingPgmAudioSlider = true;
-            PgmAudioSlider.Value = audio.Volume;
-            _updatingPgmAudioSlider = false;
-        }
 
         PgmStatusPanel.Visibility = Visibility.Visible;
         PgmThumbnailPanel.Visibility = _isPresentationMode ? Visibility.Visible : Visibility.Collapsed;
@@ -1854,8 +2506,18 @@ public partial class MainWindow : Window
 
     private void ShowSafeBackground()
     {
+        RehearsalPlaceholder.Visibility = Visibility.Collapsed;
         UpdateBackgroundVisibility();
         HideTextOverlay();
+    }
+
+    private void ShowRehearsalPlaceholder(SceneDefinition scene)
+    {
+        RehearsalPlaceholderTitle.Text = scene.Name;
+        RehearsalPlaceholderSource.Text = string.IsNullOrWhiteSpace(scene.Source)
+            ? DescribeKind(scene)
+            : $"{DescribeKind(scene)} · {Shorten(scene.Source, 80)}";
+        RehearsalPlaceholder.Visibility = Visibility.Visible;
     }
 
     private void Blackout_OnClick(object sender, RoutedEventArgs e) => ToggleBlackout();
@@ -2134,8 +2796,10 @@ public partial class MainWindow : Window
                 Topmost = true;
                 Activate();
             }
+            StopPvwPreview();
             StopAllInternalMedia();
-            BlackoutOverlay.Visibility = Visibility.Visible;
+            BlackoutOverlay.Visibility = _isPresentationMode ? Visibility.Visible : Visibility.Collapsed;
+            PgmBlackoutOverlay.Visibility = _isPresentationMode ? Visibility.Collapsed : Visibility.Visible;
             UpdatePresentationInputMode();
             UpdatePgmPanel();
             StatusText.Text = $"黑场输出中 · {_appSettings.BlackoutShortcut} 或场景快捷键恢复";
@@ -2144,6 +2808,7 @@ public partial class MainWindow : Window
 
         _isBlackout = false;
         BlackoutOverlay.Visibility = Visibility.Collapsed;
+        PgmBlackoutOverlay.Visibility = Visibility.Collapsed;
         if (_isPresentationMode)
             PresentationOverlay.Visibility = Visibility.Visible;
         UpdatePresentationInputMode();
@@ -2152,6 +2817,18 @@ public partial class MainWindow : Window
 
     private async void ActivateScene(SceneDefinition scene, bool skipTransition = false)
     {
+        RehearsalPlaceholder.Visibility = Visibility.Collapsed;
+        if (_pvwPreviewSceneId == scene.Id)
+        {
+            if (_pendingStartPosition is null && scene.IsMediaScene)
+            {
+                var cue = _pvwPreviewPlayer is not null
+                    ? TimeSpan.FromMilliseconds(Math.Max(0, _pvwPreviewPlayer.Time))
+                    : _pvwSeekPosition ?? TimeSpan.Zero;
+                SetPendingStartPosition(scene, cue);
+            }
+            StopPvwPreview();
+        }
         var wasBlackout = _isBlackout;
         var sequence = ++_activationSequence;
         var isAudioScene = IsAudioScene(scene);
@@ -2247,15 +2924,30 @@ public partial class MainWindow : Window
 
         _activeVisualScene = scene;
         SetPresentationOutputForScene(scene);
+        RehearsalPlaceholder.Visibility = Visibility.Collapsed;
         switch (scene.SourceKind)
         {
             case SceneSourceKind.ExternalWindow:
-                var activated = _externalWindows.TryActivate(scene.Source, scene.ExternalWindowProcessName,
-                    _appSettings.PresentationMonitorDeviceName);
-                if (_overlayWindow is not null) FullscreenWindowService.BringToTop(_overlayWindow);
-                StatusText.Text = activated
-                    ? $"已激活外部窗口：{scene.Source} · {scene.Shortcut}"
-                    : $"未找到外部窗口：{scene.Source} · 可重新选择窗口或使用标题关键词";
+                if (_isRehearsalMode)
+                {
+                    ShowRehearsalPlaceholder(scene);
+                    StatusText.Text = $"彩排占位：{scene.Name} · 正式演播时才会激活外部窗口";
+                }
+                else
+                {
+                    var activated = _externalWindows.TryActivate(scene.Source, scene.ExternalWindowProcessName,
+                        _appSettings.PresentationMonitorDeviceName);
+                    if (_overlayWindow is not null) FullscreenWindowService.BringToTop(_overlayWindow);
+                    StatusText.Text = activated
+                        ? $"已激活外部窗口：{scene.Source} · {scene.Shortcut}"
+                        : $"未找到外部窗口：{scene.Source} · 可重新选择窗口或使用标题关键词";
+                }
+                break;
+            case SceneSourceKind.Application:
+                ShowRehearsalPlaceholder(scene);
+                StatusText.Text = _isRehearsalMode
+                    ? $"彩排占位：{scene.Name} · 正式演播时才会激活应用窗口"
+                    : $"应用窗口节目：{scene.Name} · 请确认目标窗口已打开";
                 break;
             case SceneSourceKind.LocalMedia:
                 ShowVideoScene(scene);
@@ -2350,7 +3042,12 @@ public partial class MainWindow : Window
         }
         if (_activeAudioScene?.Id == scene.Id)
         {
-            if (_audioPlayer is not null) _audioPlayer.Volume = ToVlcVolume(scene.Volume);
+            if (_audioPlayer is not null)
+            {
+                _audioPlayer.Volume = ToVlcVolume(scene.Volume);
+                if (TakePendingStartPosition(scene) is { } resume)
+                    _audioPlayer.Time = Math.Max(0, (long)resume.TotalMilliseconds);
+            }
             _activeAudioScene = scene;
             StatusText.Text = $"后台播放音频：{scene.Source}";
             return;
@@ -2370,6 +3067,23 @@ public partial class MainWindow : Window
             {
                 Volume = ToVlcVolume(scene.Volume)
             };
+            ApplyAudioSettings(_audioPlayer, "PGM音频");
+            var pendingStart = TakePendingStartPosition(scene);
+            var pendingApplied = false;
+            _audioPlayer.Playing += (_, _) =>
+            {
+                if (pendingApplied || pendingStart is null) return;
+                pendingApplied = true;
+                try
+                {
+                    _audioPlayer.Time = Math.Max(0, (long)pendingStart.Value.TotalMilliseconds);
+                    MediaLogService.Write($"音频从 PVW 定格续播：{scene.Name} {pendingStart.Value}");
+                }
+                catch (Exception ex)
+                {
+                    MediaLogService.Write($"音频续播定位失败：{ex.GetType().Name}: {ex.Message}");
+                }
+            };
             _audioPlayer.EncounteredError += AudioPlayer_OnEncounteredError;
             _audioPlayer.EndReached += (_, _) => Dispatcher.BeginInvoke(new Action(() => HandleAudioEnded(scene)));
             if (!_audioPlayer.Play(new Media(_libVlc, path, FromType.FromPath)))
@@ -2379,6 +3093,8 @@ public partial class MainWindow : Window
                 return;
             }
             _activeAudioScene = scene;
+            MediaLogService.Write($"音频开始：{path} · 输出={AudioOutputCatalog.Describe(_appSettings)} · " +
+                                  $"volume={_audioPlayer.Volume} state={_audioPlayer.State}");
             StatusText.Text = $"音频播放中：{path}";
         }
         catch (Exception ex)
@@ -2416,6 +3132,7 @@ public partial class MainWindow : Window
     {
         try
         {
+            var pendingStart = TakePendingStartPosition(scene);
             // 缩略图解码可能正在占用 VLC 资源；正式推入前先取消，避免同时创建多个播放器。
             _thumbnailService.CancelPendingCaptures();
             VideoPlayback playback;
@@ -2433,6 +3150,7 @@ public partial class MainWindow : Window
                 }
 
                 var player = new MediaPlayer(_libVlc);
+                ApplyAudioSettings(player, "PGM视频");
                 var view = new VideoView
                 {
                     Visibility = Visibility.Collapsed,
@@ -2443,6 +3161,21 @@ public partial class MainWindow : Window
                 player.EncounteredError += (_, _) => Dispatcher.BeginInvoke(new Action(() =>
                     ReportMediaFailure("视频", path)));
                 player.EndReached += (_, _) => Dispatcher.BeginInvoke(new Action(() => HandleVideoEnded(scene)));
+                var pendingApplied = false;
+                player.Playing += (_, _) =>
+                {
+                    if (pendingApplied || pendingStart is null) return;
+                    pendingApplied = true;
+                    try
+                    {
+                        player.Time = Math.Max(0, (long)pendingStart.Value.TotalMilliseconds);
+                        MediaLogService.Write($"视频从 PVW 定格续播：{scene.Name} {pendingStart.Value}");
+                    }
+                    catch (Exception ex)
+                    {
+                        MediaLogService.Write($"视频续播定位失败：{ex.GetType().Name}: {ex.Message}");
+                    }
+                };
                 playback = new VideoPlayback(player, view);
                 if (!player.Play(new Media(_libVlc, path, FromType.FromPath)))
                 {
@@ -2458,6 +3191,8 @@ public partial class MainWindow : Window
 
             playback.Player.Volume = ToVlcVolume(scene.Volume);
             playback.View.Visibility = Visibility.Visible;
+            if (pendingStart is { } resume && playback.Player.IsPlaying)
+                playback.Player.Time = Math.Max(0, (long)resume.TotalMilliseconds);
             if (!playback.Player.IsPlaying && !playback.Player.Play())
             {
                 ReportMediaFailure("视频", scene.Source);
@@ -2467,6 +3202,8 @@ public partial class MainWindow : Window
                 return;
             }
             SafeBackgroundText.Visibility = Visibility.Collapsed;
+            MediaLogService.Write($"视频开始：{scene.Source} · 输出={AudioOutputCatalog.Describe(_appSettings)} · " +
+                                  $"volume={playback.Player.Volume} state={playback.Player.State}");
             StatusText.Text = $"视频播放中：{scene.Source}";
         }
         catch (Exception ex)
@@ -2498,8 +3235,12 @@ public partial class MainWindow : Window
     private void AudioPlayer_OnEncounteredError(object? sender, EventArgs e) =>
         Dispatcher.BeginInvoke(new Action(() => ReportMediaFailure("音频", _activeAudioScene?.Source ?? "未知文件")));
 
-    private void ReportMediaFailure(string mediaType, string source) =>
-        StatusText.Text = $"{mediaType}解码或播放失败：{source}；请检查文件编码、音频输出设备或 VLC 运行库。";
+    private void ReportMediaFailure(string mediaType, string source)
+    {
+        MediaLogService.Write($"{mediaType}播放失败：{source}；音频输出={AudioOutputCatalog.Describe(_appSettings)}");
+        StatusText.Text = $"{mediaType}解码或播放失败：{source}；请检查文件编码、音频输出设备或 VLC 运行库。" +
+                          " 若同时打开了 PowerPoint，它可能独占音频设备，请退出 PPT 或在“演示设置 → 音频输出”换一个设备。";
+    }
 
     private static int ToVlcVolume(double volume) => (int)Math.Round(Math.Clamp(volume, 0, 1) * 100);
 
@@ -2570,6 +3311,20 @@ public partial class MainWindow : Window
         WebSurface.Visibility = Visibility.Collapsed;
         if (WebSurface.CoreWebView2 is not null) WebSurface.CoreWebView2.Stop();
         UpdateBackgroundVisibility();
+    }
+
+    private void ClearRuntimeProgramState()
+    {
+        _activeVisualScene = null;
+        _activeAudioScene = null;
+        _currentScene = null;
+        _textOverlayScene = null;
+        _sceneHiddenForTransition = null;
+        _pendingActivationScene = null;
+        _manualNextScene = null;
+        _manualNextSceneOwnerId = null;
+        _pendingStartSceneId = null;
+        _pendingStartPosition = null;
     }
 
     private void RestoreSceneAfterBlackout()

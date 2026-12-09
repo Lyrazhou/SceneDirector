@@ -37,4 +37,13 @@ public sealed class AppSettings
 
     /// <summary>截屏输出文件夹；为空时使用“图片\SceneDirector”。</summary>
     public string ScreenshotFolder { get; set; } = string.Empty;
+
+    /// <summary>音频输出模块：auto / mmdevice / directsound / waveout。</summary>
+    public string AudioOutputModule { get; set; } = "auto";
+
+    /// <summary>音频输出设备标识；为空时使用该模块的默认设备。</summary>
+    public string AudioOutputDevice { get; set; } = string.Empty;
+
+    /// <summary>音频输出设备的可读名称，仅用于界面显示。</summary>
+    public string AudioOutputDeviceName { get; set; } = "系统默认";
 }

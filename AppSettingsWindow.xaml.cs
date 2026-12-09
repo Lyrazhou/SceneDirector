@@ -10,13 +10,21 @@ public partial class AppSettingsWindow : Window
 {
     private readonly IReadOnlyList<string> _sceneShortcuts;
     private readonly AppSettings _originalSettings;
+    private readonly IReadOnlyList<AudioOutputOption> _audioOptions;
+    private readonly Action<AudioOutputOption>? _testAudio;
     public AppSettings? Result { get; private set; }
 
-    public AppSettingsWindow(AppSettings settings, IReadOnlyList<string> sceneShortcuts)
+    public AppSettingsWindow(AppSettings settings, IReadOnlyList<string> sceneShortcuts,
+        IReadOnlyList<AudioOutputOption>? audioOptions = null, Action<AudioOutputOption>? testAudio = null)
     {
         InitializeComponent();
         _originalSettings = settings;
         _sceneShortcuts = sceneShortcuts;
+        _audioOptions = audioOptions ?? new List<AudioOutputOption>
+        {
+            new("auto", string.Empty, "系统默认（自动选择）")
+        };
+        _testAudio = testAudio;
         BlackoutShortcutBox.Text = settings.BlackoutShortcut;
         ReturnShortcutBox.Text = settings.ReturnToDirectorShortcut;
         ToolboxShortcutBox.Text = settings.ToolboxShortcut;
@@ -39,6 +47,24 @@ public partial class AppSettingsWindow : Window
         DisplayList.SelectedItem = displays.FirstOrDefault(display =>
             string.Equals(display.DeviceName, settings.PresentationMonitorDeviceName, StringComparison.OrdinalIgnoreCase))
             ?? displays.FirstOrDefault(display => display.IsPrimary);
+        AudioOutputCombo.ItemsSource = _audioOptions;
+        AudioOutputCombo.SelectedItem = _audioOptions.FirstOrDefault(option =>
+            string.Equals(option.Module, settings.AudioOutputModule, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(option.DeviceId, settings.AudioOutputDevice, StringComparison.OrdinalIgnoreCase))
+            ?? _audioOptions[0];
+    }
+
+    private void TestAudioButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (AudioOutputCombo.SelectedItem is not AudioOutputOption option)
+            return;
+        if (_testAudio is null)
+        {
+            AudioTestHint.Text = "当前无法测试音频输出。";
+            return;
+        }
+        AudioTestHint.Text = $"正在测试：{option.DisplayName}";
+        _testAudio(option);
     }
 
     private void TransitionSlider_OnValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -233,7 +259,10 @@ public partial class AppSettingsWindow : Window
             MarkerColor = markerColor.ToUpperInvariant(),
             MarkerThickness = Math.Round(MarkerThicknessSlider.Value),
             MarkerTemporarySeconds = Math.Round(MarkerTempSlider.Value, 1),
-            ScreenshotFolder = ScreenshotFolderBox.Text.Trim()
+            ScreenshotFolder = ScreenshotFolderBox.Text.Trim(),
+            AudioOutputModule = (AudioOutputCombo.SelectedItem as AudioOutputOption)?.Module ?? "auto",
+            AudioOutputDevice = (AudioOutputCombo.SelectedItem as AudioOutputOption)?.DeviceId ?? string.Empty,
+            AudioOutputDeviceName = (AudioOutputCombo.SelectedItem as AudioOutputOption)?.DisplayName ?? "系统默认"
         };
         DialogResult = true;
     }

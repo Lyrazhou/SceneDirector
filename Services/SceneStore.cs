@@ -154,7 +154,12 @@ public sealed class SceneStore
             MarkerColor = NormalizeColor(settings.MarkerColor),
             MarkerThickness = markerThickness,
             MarkerTemporarySeconds = markerTemporarySeconds,
-            ScreenshotFolder = settings.ScreenshotFolder ?? string.Empty
+            ScreenshotFolder = settings.ScreenshotFolder ?? string.Empty,
+            AudioOutputModule = string.IsNullOrWhiteSpace(settings.AudioOutputModule) ? "auto" : settings.AudioOutputModule,
+            AudioOutputDevice = settings.AudioOutputDevice ?? string.Empty,
+            AudioOutputDeviceName = string.IsNullOrWhiteSpace(settings.AudioOutputDeviceName)
+                ? "系统默认"
+                : settings.AudioOutputDeviceName
         };
     }
 

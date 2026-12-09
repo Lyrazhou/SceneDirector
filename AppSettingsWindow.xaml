@@ -169,6 +169,22 @@
                     </Grid>
                 </ScrollViewer>
             </TabItem>
+
+            <TabItem Header="音频输出">
+                <StackPanel Margin="4">
+                    <TextBlock Text="音频输出模块 / 设备" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <ComboBox x:Name="AudioOutputCombo" Padding="8" Margin="0,0,0,12" DisplayMemberPath="DisplayName"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+                        <Button Content="测试音频" Click="TestAudioButton_OnClick" Padding="18,7" Background="#3DDC97" Foreground="#07110C"/>
+                        <TextBlock x:Name="AudioTestHint" Text="选择输出后点击测试，确认是否能听到短促提示音" Foreground="#9AAABD" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                    </StackPanel>
+                    <TextBlock TextWrapping="Wrap" Foreground="#9AAABD" LineHeight="22">
+                        <Run Text="默认“系统默认”使用 LibVLC 的自动输出。若没有声音，可依次尝试 WASAPI、DirectSound、WaveOut，或选择具体设备。"/><LineBreak/>
+                        <Run Text="如果 PowerPoint 等程序以独占模式占用默认音频设备，其他程序无法同时向该设备输出；此时请切换到另一个可用设备。"/><LineBreak/>
+                        <Run Text="诊断信息写入：%AppData%\SceneDirector\media.log。"/>
+                    </TextBlock>
+                </StackPanel>
+            </TabItem>
         </TabControl>
 
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">

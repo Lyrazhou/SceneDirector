@@ -139,3 +139,41 @@ SceneDirector 是单机 Windows 场景导播台。管理员和使用者是同一
 - 修复：将 `CompactButton` 样式移动到 `IconButton` 之前，样式内容不变；用脚本对 `App.xaml` 全部 32 个资源键及引用顺序做静态审计，确认这是唯一的前向引用。
 - 该缺陷与 v261207B 修复的缩略图线程阻塞无关；v261207B 的线程修复继续保留。
 - 导播台功能与界面不变。
+
+## v261209A 彩排、进度控制、音频诊断与布局调整
+
+### 本机彩排
+
+- 顶部新增“本机彩排”按钮；`_isRehearsalMode` 与 `_isPresentationMode` 互斥，彩排期间禁用“演播开始！”和“清除所有”，`RehearsalBadge` 显示“彩排”，演出时长从进入彩排开始计时。
+- 不创建 `PresentationWindow` / `OverlayWindow`，`MediaFrame` 留在 PGM；视频、图片、文字、网页、保底图和标题在 PGM 内输出。
+- 外部窗口/应用程序场景不调用 `TryActivate`，改为 `RehearsalPlaceholder` 显示标题、类型和来源；避免把 PPT/浏览器拉到前台。
+- 黑场在彩排/普通导播台只显示 `PgmBlackoutOverlay`；正式演播仍使用独立覆盖窗口的全屏黑场。返回快捷键在彩排中等同于“结束彩排”。
+- 退出彩排停止全部内部媒体、PVW 预览、文字/网页叠加，恢复保底画面并清零计时。
+
+### 结束演播媒体清理
+
+- `ReturnToDirector()` 在关闭演示窗口前后调用 `StopPvwPreview()`、`StopAllInternalMedia()` 和 `ClearRuntimeProgramState()`，停止 `_audioPlayer`、全部 `_videoPlayers`、WebView2、文字叠加和标题；解决“关闭演播后音乐继续响、后台进程未清空”。
+- 主窗口 `Closed` 同样停止媒体与 PVW 预览并释放测试音频播放器。
+
+### PGM/PVW 进度与暂停
+
+- PGM 顶部新增 `PgmProgressSlider` 和 `PgmProgressTime`，由 250ms 计时器刷新视频/音频 `Time` 与 `Length`；拖拽或键盘调整时写入当前 `MediaPlayer.Time`，视频保持当前播放/暂停状态。
+- PVW 媒体新增独立 `_pvwPreviewPlayer` 和 `PvwVideoView`：视频加载后暂停在首帧，音频加载后暂停；拖动 `PvwProgressSlider` 会暂停预览、定位并定格。
+- `PvwProgressPanel` 对音频和视频都显示；PVW 音频可点击 `▶` 预听、拖动定位，推入 PGM 时从 `_pvwSeekPosition` 继续。
+- `PushPreviewToPgm()` 和场景快捷键通过 `_pendingStartSceneId` / `_pendingStartPosition` 传递起点；`PlayAudioScene()`、`ShowVideoScene()` 在 `Playing` 后设置 `Time`。
+- `PgmPauseButton` / `PvwPauseButton` 使用 `⏸` / `▶` 明确状态；暂停只暂停，不释放播放器；停止仍释放媒体。PGM/PVW 的 `■`、`⏮`、`◀|`、`|▶` 保留。
+- 删除“到节目尾”入口；代码中未发现该按钮，因此无需保留。
+
+### 布局与绿色箭头
+
+- 顶部“演播开始！”按钮减小 Padding/字号；PVW 固定高度从 300 降到 260，PGM/NEXT 获得更多高度。
+- PGM 状态、进度和播放控制位于画面外的顶部信息区；PVW 控制按钮移到右侧信息栏；NEXT 标题、类型、快捷键和简介移到缩略图上方，画面下方不再放文字/按钮。
+- PVW 最右侧新增 `PvwSetNextArrowButton` 绿色向上大箭头，点击调用 `SetAsNext_OnClick`；原底部绿色文字按钮移除，左侧红色“推入 PGM”箭头保留。
+
+### 音频输出与 PPT 独占
+
+- `AppSettings` 新增 `AudioOutputModule` / `AudioOutputDevice` / `AudioOutputDeviceName`；`SceneStore.NormalizeSettings` 保留并规范化旧配置。
+- 演示设置新增“音频输出”页，枚举 `mmdevice`、`directsound`、`waveout` 及设备；提供测试音，使用 `_testAudioPlayer` 和临时 WAV 验证所选链路。
+- 所有 PGM/PVW/测试播放器在 `Play()` 前调用 `AudioOutputCatalog.Apply()`；首选模块失败自动回退 `directsound`，并在状态栏显示当前输出。
+- 主 LibVLC 去掉 `--quiet`，订阅 `LibVLC.Log`；警告/错误、模块、设备、音量、Mute、State、OutputDevice 写入 `%AppData%\SceneDirector\media.log`。
+- PowerPoint 以 WASAPI 独占模式占用设备时，用户态无法可靠绕过；提供换模块/换设备、测试音和错误提示，不默认抢占 PPT 会话。

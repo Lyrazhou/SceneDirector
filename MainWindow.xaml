@@ -51,7 +51,11 @@
                 <DockPanel Grid.Row="1" Margin="0,8,0,0">
                     <Button x:Name="StartPresentationButton" DockPanel.Dock="Right" Content="演播开始！"
                             Click="StartPresentation_OnClick" Style="{StaticResource LiveStartButton}"
-                            MinWidth="176" ToolTip="开始扩展屏演播；再次点击可结束演播"/>
+                            MinWidth="150" Padding="14,5" FontSize="15" ToolTip="开始扩展屏演播；再次点击可结束演播"/>
+                    <Button x:Name="RehearsalButton" DockPanel.Dock="Right" Content="本机彩排"
+                            Click="Rehearsal_OnClick" Padding="14,5" FontSize="13" Margin="0,0,8,0"
+                            Background="#123B32" Foreground="#8CF5C5" BorderBrush="#2E7D64"
+                            ToolTip="不占用扩展屏，所有输出只在 PGM 预览中排练"/>
                     <WrapPanel VerticalAlignment="Center">
                         <Border Style="{StaticResource ToolbarGroup}">
                             <StackPanel Orientation="Horizontal">
@@ -193,28 +197,53 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="12"/>
-                    <RowDefinition Height="300"/>
+                    <RowDefinition Height="260"/>
                 </Grid.RowDefinitions>
 
                 <!-- PGM 正式输出 -->
                 <Border x:Name="PgmPanel" Grid.Row="0" Style="{StaticResource ConsolePanel}" Background="{StaticResource PgmPanelBrush}" BorderBrush="{StaticResource PgmBorderBrush}" ClipToBounds="True">
                     <Grid>
-                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                        <DockPanel>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <Grid Grid.Row="0" Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Ellipse Width="9" Height="9" Fill="#FF453A" Margin="0,0,7,0"/>
                                 <TextBlock Text="PGM · 正式输出" Style="{StaticResource PanelTitle}" Foreground="#FF7B72"/>
                                 <Border Background="#3A1418" BorderBrush="#6E2A31" BorderThickness="1" CornerRadius="3" Padding="6,1" Margin="9,0,0,0">
                                     <TextBlock Text="ON AIR" FontSize="9" FontWeight="Bold" Foreground="#FF6B6B"/>
                                 </Border>
+                                <Border x:Name="RehearsalBadge" Background="#123B32" BorderBrush="#2E7D64" BorderThickness="1" CornerRadius="3" Padding="6,1" Margin="7,0,0,0" Visibility="Collapsed">
+                                    <TextBlock Text="彩排" FontSize="9" FontWeight="Bold" Foreground="#8CF5C5"/>
+                                </Border>
                             </StackPanel>
-                            <TextBlock x:Name="PgmTitleText" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12" Foreground="#B8C8D8" TextTrimming="CharacterEllipsis"/>
-                        </DockPanel>
+                            <Grid Grid.Column="1" Margin="14,0">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <Slider x:Name="PgmProgressSlider" Minimum="0" Maximum="1" IsMoveToPointEnabled="True" ValueChanged="PgmProgress_OnValueChanged"
+                                        PreviewMouseLeftButtonDown="PgmProgress_OnDragStart" PreviewMouseLeftButtonUp="PgmProgress_OnDragEnd"
+                                        LostMouseCapture="PgmProgress_OnDragEnd" VerticalAlignment="Center" ToolTip="拖拽调整 PGM 播放进度"/>
+                                <TextBlock x:Name="PgmProgressTime" Grid.Column="1" Text="00:00 / 00:00" Foreground="#B8C8D8" VerticalAlignment="Center" FontSize="10.5" Margin="8,0"/>
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="PgmPauseButton" Content="⏸" Click="PgmPause_OnClick" Style="{StaticResource IconButton}" ToolTip="暂停/继续 PGM 媒体"/>
+                                    <Button Content="■" Click="PgmStop_OnClick" Style="{StaticResource IconButton}" ToolTip="停止 PGM 媒体"/>
+                                    <Button Content="⏮" Click="PgmRewind_OnClick" Style="{StaticResource IconButton}" ToolTip="回到起点"/>
+                                    <Button Content="◀|" Click="PgmFrameBack_OnClick" Style="{StaticResource IconButton}" ToolTip="后退一帧（视频）"/>
+                                    <Button Content="|▶" Click="PgmFrameForward_OnClick" Style="{StaticResource IconButton}" ToolTip="前进一帧（视频）"/>
+                                </StackPanel>
+                            </Grid>
+                            <StackPanel Grid.Column="2" VerticalAlignment="Center" MaxWidth="260">
+                                <TextBlock x:Name="PgmTitleText" FontSize="10.5" Foreground="#B8C8D8" TextTrimming="CharacterEllipsis" HorizontalAlignment="Right"/>
+                                <StackPanel x:Name="PgmStatusPanel" Margin="0,2,0,0">
+                                    <TextBlock x:Name="PgmStatusTitle" Text="暂无正式输出" Style="{StaticResource InfoTitle}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock x:Name="PgmStatusMeta" Style="{StaticResource InfoBody}" Foreground="#9FB3C8" FontSize="9.5" LineHeight="13" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock x:Name="PgmStatusDetail" Style="{StaticResource InfoBody}" Foreground="#D6E4F0" FontSize="9.5" LineHeight="13" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
 
-                        <Grid Grid.Row="1" Margin="0,10,0,0">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="76"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <Grid Grid.Row="1">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="1.15*"/><ColumnDefinition Width="64"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                             <Grid Grid.Column="0">
-                                <controls:AspectRatioDecorator x:Name="PgmPreviewAspect" AspectRatio="1.7777777777777777" VerticalAlignment="Center">
+                                <controls:AspectRatioDecorator x:Name="PgmPreviewAspect" AspectRatio="1.7777777777777777" VerticalAlignment="Stretch">
                                     <Grid x:Name="PreviewContentGrid">
                                         <Border x:Name="MediaFrame" Background="#080C11" CornerRadius="8" BorderBrush="#263646" BorderThickness="1" ClipToBounds="True">
                                             <Grid>
@@ -223,6 +252,13 @@
                                                 <Image x:Name="ImageSurface" Stretch="Uniform" Visibility="Collapsed"/>
                                                 <Grid x:Name="VideoPlayerHost"/>
                                                 <wv2:WebView2 x:Name="WebSurface" Visibility="Collapsed"/>
+                                                <Border x:Name="RehearsalPlaceholder" Visibility="Collapsed" Background="#0A1820" BorderBrush="#2E7D64" BorderThickness="1" CornerRadius="6" Margin="18" Padding="18">
+                                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                        <TextBlock Text="本机彩排 · 外部窗口不实际切换" Foreground="#8CF5C5" FontSize="12" FontWeight="Bold" HorizontalAlignment="Center"/>
+                                                        <TextBlock x:Name="RehearsalPlaceholderTitle" Text="" Foreground="White" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,8,0,0"/>
+                                                        <TextBlock x:Name="RehearsalPlaceholderSource" Text="" Foreground="#9FB3C8" FontSize="12" HorizontalAlignment="Center" Margin="0,5,0,0"/>
+                                                    </StackPanel>
+                                                </Border>
                                                 <Border x:Name="TextOverlayHost" Visibility="Collapsed" Background="Transparent">
                                                     <Grid>
                                                         <TextBlock x:Name="TextSurface" Visibility="Collapsed" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="36" FontSize="30" TextAlignment="Center"/>
@@ -230,6 +266,9 @@
                                                                                   VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Hidden"
                                                                                   IsHitTestVisible="False" Padding="36"/>
                                                     </Grid>
+                                                </Border>
+                                                <Border x:Name="PgmBlackoutOverlay" Visibility="Collapsed" Background="Black">
+                                                    <TextBlock Text="黑场彩排" Foreground="#526477" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                 </Border>
                                                 <Border x:Name="TitleOverlay" Background="#CC0B1118" CornerRadius="6" Padding="14,8" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="14" Visibility="Collapsed">
                                                     <TextBlock x:Name="OverlayText" FontSize="15" Foreground="White"/>
@@ -244,18 +283,10 @@
                                         </Border>
                                     </Grid>
                                 </controls:AspectRatioDecorator>
-                                <Border Background="#D90B1118" BorderBrush="#33506A" BorderThickness="1" CornerRadius="8" Padding="12,7" Margin="8"
-                                        VerticalAlignment="Bottom" HorizontalAlignment="Stretch" ClipToBounds="True" MaxHeight="92">
-                                    <StackPanel x:Name="PgmStatusPanel">
-                                        <TextBlock x:Name="PgmStatusTitle" Text="暂无正式输出" Style="{StaticResource InfoTitle}" FontSize="19"/>
-                                        <TextBlock x:Name="PgmStatusMeta" Style="{StaticResource InfoBody}" Foreground="#9FB3C8" Margin="0,3,0,0" FontSize="11.5" LineHeight="17"/>
-                                        <TextBlock x:Name="PgmStatusDetail" Style="{StaticResource InfoBody}" Foreground="#D6E4F0" Margin="0,3,0,0" FontSize="11.5" LineHeight="17"/>
-                                    </StackPanel>
-                                </Border>
                             </Grid>
 
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Center">
-                                <Viewbox Width="58" Height="104" Stretch="Uniform">
+                                <Viewbox Width="48" Height="92" Stretch="Uniform">
                                     <Path Fill="#3DDC97" Opacity="0.85" Data="M 100,0 L 18,50 L 100,100 L 100,68 L 140,68 L 140,32 L 100,32 Z"/>
                                 </Viewbox>
                                 <TextBlock Text="NEXT" Foreground="#3DDC97" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,4,0,0"/>
@@ -263,41 +294,28 @@
 
                             <Border x:Name="PgmNextScenePanel" Grid.Column="2" Background="#0A141D" BorderBrush="#29465A" BorderThickness="1" CornerRadius="8" Padding="12" VerticalAlignment="Stretch">
                                 <Grid>
-                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="112"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                                    <DockPanel>
-                                        <StackPanel Orientation="Horizontal">
-                                            <Ellipse Width="8" Height="8" Fill="#3DDC97" Margin="0,0,7,0"/>
-                                            <TextBlock Text="NEXT · 下一节目" Style="{StaticResource PanelTitle}" Foreground="#57E3A6" FontSize="12"/>
-                                        </StackPanel>
-                                        <TextBlock x:Name="PgmNextSceneState" Text="自动待播" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#6E8499" FontSize="10"/>
-                                    </DockPanel>
-                                    <Border Grid.Row="1" Background="#060B10" BorderBrush="#1F3445" BorderThickness="1" CornerRadius="6" Margin="0,8,0,0" ClipToBounds="True">
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                    <StackPanel Grid.Row="0">
+                                        <DockPanel>
+                                            <StackPanel Orientation="Horizontal">
+                                                <Ellipse Width="8" Height="8" Fill="#3DDC97" Margin="0,0,7,0"/>
+                                                <TextBlock Text="NEXT · 下一节目" Style="{StaticResource PanelTitle}" Foreground="#57E3A6" FontSize="12"/>
+                                            </StackPanel>
+                                            <TextBlock x:Name="PgmNextSceneState" Text="自动待播" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#6E8499" FontSize="10"/>
+                                        </DockPanel>
+                                        <TextBlock x:Name="PgmNextSceneTitle" Text="未设定下一节目" Style="{StaticResource InfoTitle}" FontSize="15" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock x:Name="PgmNextSceneMeta" Style="{StaticResource InfoBody}" FontSize="9.5" LineHeight="13" Foreground="#9FB3C8" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock x:Name="PgmNextSceneInfo" Style="{StaticResource InfoBody}" FontSize="9.5" LineHeight="13" Foreground="#D6E4F0" Margin="0,2,0,0" TextWrapping="Wrap" MaxHeight="28" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                    <Border Grid.Row="1" Background="#060B10" BorderBrush="#1F3445" BorderThickness="1" CornerRadius="6" Margin="0,7,0,0" ClipToBounds="True">
                                         <Grid>
                                             <Image x:Name="PgmNextThumbnail" Stretch="Uniform" Visibility="Collapsed"/>
                                             <TextBlock x:Name="PgmNextThumbnailHint" Text="图文简介" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526477" FontSize="12"/>
                                         </Grid>
                                     </Border>
-                                    <TextBlock x:Name="PgmNextSceneTitle" Grid.Row="2" Text="未设定下一节目" Style="{StaticResource InfoTitle}" FontSize="20" Margin="0,8,0,0"/>
-                                    <TextBlock x:Name="PgmNextSceneMeta" Grid.Row="3" Style="{StaticResource InfoBody}" FontSize="11.5" LineHeight="17" Foreground="#9FB3C8" Margin="0,3,0,0"/>
-                                    <TextBlock x:Name="PgmNextSceneInfo" Grid.Row="4" Style="{StaticResource InfoBody}" FontSize="12" LineHeight="18" Foreground="#D6E4F0" Margin="0,4,0,0"/>
-                                    <TextBlock x:Name="PgmNextSceneEmpty" Grid.RowSpan="5" Text="暂无下一节目&#x0a;（未设定或当前节目不适用）" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526477" FontSize="13" Visibility="Visible"/>
+                                    <TextBlock x:Name="PgmNextSceneEmpty" Grid.RowSpan="2" Text="暂无下一节目&#x0a;（未设定或当前节目不适用）" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526477" FontSize="12" Visibility="Visible"/>
                                 </Grid>
                             </Border>
-                        </Grid>
-
-                        <Grid Grid.Row="2" Margin="0,8,0,0">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button Content="⏯" Click="PgmPause_OnClick" Style="{StaticResource IconButton}" ToolTip="暂停或继续 PGM 媒体"/>
-                                <Button Content="■" Click="PgmStop_OnClick" Style="{StaticResource IconButton}" ToolTip="停止 PGM 媒体"/>
-                                <Button Content="⏮" Click="PgmRewind_OnClick" Style="{StaticResource IconButton}" ToolTip="回到起点"/>
-                                <Button Content="◀|" Click="PgmFrameBack_OnClick" Style="{StaticResource IconButton}" ToolTip="后退一帧（视频）"/>
-                                <Button Content="|▶" Click="PgmFrameForward_OnClick" Style="{StaticResource IconButton}" ToolTip="前进一帧（视频）"/>
-                            </StackPanel>
-                            <StackPanel x:Name="PgmAudioControls" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed">
-                                <TextBlock Text="音频音量" Foreground="#8FA3B8" FontSize="10.5" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                <Slider x:Name="PgmAudioSlider" Width="130" Minimum="0" Maximum="1" ValueChanged="PgmAudioVolume_OnValueChanged" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="PgmAudioTime" Text="00:00 / 00:00" Foreground="#B8C8D8" VerticalAlignment="Center" FontSize="11" Margin="10,0,0,0"/>
-                            </StackPanel>
                         </Grid>
                     </Grid>
                 </Border>
@@ -321,7 +339,7 @@
                         </DockPanel>
 
                         <Grid Grid.Row="1" Margin="0,8,0,0">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="82"/><ColumnDefinition Width="240"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="82"/><ColumnDefinition Width="280"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/><ColumnDefinition Width="82"/></Grid.ColumnDefinitions>
                             <Button x:Name="PvwPushArrowButton" Grid.Column="0" Click="PvwPush_OnClick" Style="{StaticResource DangerButton}"
                                     Padding="4" Margin="0,0,8,0" VerticalAlignment="Stretch" ToolTip="将当前 PVW 推入 PGM（Ctrl + Enter）">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -337,30 +355,50 @@
                                     <Grid>
                                         <TextBlock x:Name="PvwPlaceholderText" Text="点击左侧节目条预监" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526477" FontSize="12"/>
                                         <Image x:Name="PvwThumbnail" Stretch="Uniform" Visibility="Collapsed"/>
+                                        <vlc:VideoView x:Name="PvwVideoView" Visibility="Collapsed"/>
                                         <TextBlock x:Name="PvwTextPreview" Visibility="Collapsed" TextWrapping="Wrap" Margin="12" Foreground="#CFE0EF" FontSize="13" VerticalAlignment="Center"/>
                                     </Grid>
                                 </Border>
                             </controls:AspectRatioDecorator>
-                            <StackPanel Grid.Column="3">
-                                <TextBlock x:Name="PvwSceneTitle" Text="未选择节目" Style="{StaticResource InfoTitle}" FontSize="22"/>
-                                <TextBlock x:Name="PvwSceneMeta" Style="{StaticResource InfoBody}" FontSize="12.5" LineHeight="20" Foreground="#9FB3C8" Margin="0,3,0,0"/>
-                                <TextBlock x:Name="PvwSceneInfo" Style="{StaticResource InfoBody}" FontSize="12.5" LineHeight="20" Foreground="#D6E4F0" Margin="0,5,0,0"/>
-                            </StackPanel>
-                        </Grid>
-
-                        <Grid Grid.Row="2" Margin="0,8,0,0">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="音量" Foreground="#8FA3B8" FontSize="10.5" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                <Slider x:Name="PvwVolumeSlider" Width="100" Minimum="0" Maximum="1" ValueChanged="PvwVolume_OnValueChanged" VerticalAlignment="Center" Margin="0,0,8,0" ToolTip="预调该节目音量，推入后生效"/>
-                                <Button Content="⏯" Click="PvwPause_OnClick" Style="{StaticResource IconButton}" ToolTip="暂停或继续 PVW 媒体"/>
-                                <Button Content="■" Click="PvwStop_OnClick" Style="{StaticResource IconButton}" ToolTip="停止 PVW 媒体"/>
-                                <Button Content="⏮" Click="PvwRewind_OnClick" Style="{StaticResource IconButton}" ToolTip="回到起点"/>
-                                <Button Content="◀|" Click="PvwFrameBack_OnClick" Style="{StaticResource IconButton}" ToolTip="后退一帧（视频）"/>
-                                <Button Content="|▶" Click="PvwFrameForward_OnClick" Style="{StaticResource IconButton}" ToolTip="前进一帧（视频）"/>
-                            </StackPanel>
-                            <TextBlock x:Name="PvwPushHint" Grid.Column="1" Text="Ctrl + Enter 推入" Foreground="#8FA3B8" VerticalAlignment="Center" FontSize="10.5" HorizontalAlignment="Right" Margin="8,0,10,0"/>
-                            <Button x:Name="SetAsNextButton" Grid.Column="2" Content="设为下一个节目" Click="SetAsNext_OnClick" Style="{StaticResource GreenButton}" Padding="20,9" ToolTip="把当前 PVW 设为当前 PGM 节目的下一节目；不会立即推入"/>
+                            <Grid Grid.Column="3">
+                                <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                <StackPanel>
+                                    <TextBlock x:Name="PvwSceneTitle" Text="未选择节目" Style="{StaticResource InfoTitle}" FontSize="22"/>
+                                    <TextBlock x:Name="PvwSceneMeta" Style="{StaticResource InfoBody}" FontSize="12.5" LineHeight="20" Foreground="#9FB3C8" Margin="0,3,0,0"/>
+                                    <TextBlock x:Name="PvwSceneInfo" Style="{StaticResource InfoBody}" FontSize="12.5" LineHeight="20" Foreground="#D6E4F0" Margin="0,5,0,0"/>
+                                </StackPanel>
+                                <StackPanel x:Name="PvwProgressPanel" Grid.Row="1" Visibility="Collapsed" Margin="0,6,0,0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <Slider x:Name="PvwProgressSlider" Minimum="0" Maximum="1" IsMoveToPointEnabled="True" ValueChanged="PvwProgress_OnValueChanged"
+                                                PreviewMouseLeftButtonDown="PvwProgress_OnDragStart" PreviewMouseLeftButtonUp="PvwProgress_OnDragEnd"
+                                                LostMouseCapture="PvwProgress_OnDragEnd" VerticalAlignment="Center" ToolTip="拖拽定位 PVW 起始帧/位置；推入 PGM 后从此处续播"/>
+                                        <TextBlock x:Name="PvwProgressTime" Grid.Column="1" Text="00:00 / 00:00" Foreground="#B8C8D8" VerticalAlignment="Center" FontSize="10.5" Margin="8,0,0,0"/>
+                                    </Grid>
+                                </StackPanel>
+                                <Grid Grid.Row="2" Margin="0,7,0,0">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="音量" Foreground="#8FA3B8" FontSize="10.5" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                        <Slider x:Name="PvwVolumeSlider" Width="90" Minimum="0" Maximum="1" ValueChanged="PvwVolume_OnValueChanged" VerticalAlignment="Center" Margin="0,0,7,0" ToolTip="预调该节目音量，推入后生效"/>
+                                        <Button x:Name="PvwPauseButton" Content="⏸" Click="PvwPause_OnClick" Style="{StaticResource IconButton}" ToolTip="暂停/继续 PVW 预览"/>
+                                        <Button Content="■" Click="PvwStop_OnClick" Style="{StaticResource IconButton}" ToolTip="停止 PVW 媒体"/>
+                                        <Button Content="⏮" Click="PvwRewind_OnClick" Style="{StaticResource IconButton}" ToolTip="回到起点"/>
+                                        <Button Content="◀|" Click="PvwFrameBack_OnClick" Style="{StaticResource IconButton}" ToolTip="后退一帧（视频）"/>
+                                        <Button Content="|▶" Click="PvwFrameForward_OnClick" Style="{StaticResource IconButton}" ToolTip="前进一帧（视频）"/>
+                                    </StackPanel>
+                                    <TextBlock x:Name="PvwPushHint" Grid.Column="2" Text="Ctrl + Enter 推入" Foreground="#8FA3B8" VerticalAlignment="Center" FontSize="10.5" HorizontalAlignment="Right" Margin="8,0,0,0"/>
+                                </Grid>
+                            </Grid>
+                            <Button x:Name="PvwSetNextArrowButton" Grid.Column="4" Click="SetAsNext_OnClick" Style="{StaticResource GreenButton}"
+                                    Padding="4" Margin="8,0,0,0" VerticalAlignment="Stretch" ToolTip="把当前 PVW 设为当前 PGM 节目的下一节目；不会立即推入">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Viewbox Width="52" Height="132" Stretch="Uniform">
+                                        <Path Fill="White" Data="M 50,0 L 100,50 L 70,50 L 70,150 L 30,150 L 30,50 L 0,50 Z"/>
+                                    </Viewbox>
+                                    <TextBlock Text="设为下一个" Foreground="White" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </Button>
                         </Grid>
                     </Grid>
                 </Border>
@@ -371,6 +409,7 @@
             <DockPanel>
                 <TextBlock x:Name="StatusText" Text="就绪 · 推荐快捷键：Ctrl + Shift + F1 ~ F12" Foreground="#8FA3B8" FontSize="11" VerticalAlignment="Center"/>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <TextBlock x:Name="AudioOutputText" Text="音频：系统默认" Foreground="#6E8499" FontSize="10.5" Margin="0,0,14,0"/>
                     <TextBlock Text="单机模式" Foreground="#526477" FontSize="10.5" Margin="0,0,14,0"/>
                     <TextBlock Text="音频 / 画面独立调度" Foreground="#526477" FontSize="10.5"/>
                 </StackPanel>
