@@ -140,6 +140,31 @@ SceneDirector 是单机 Windows 场景导播台。管理员和使用者是同一
 - 该缺陷与 v261207B 修复的缩略图线程阻塞无关；v261207B 的线程修复继续保留。
 - 导播台功能与界面不变。
 
+## v261210A 媒体线程隔离、MISSING 检测与 SETUP 安装包
+
+### MP3 与视频编辑死机修复
+
+- 新增 `AudioPlaybackService`：单一 PGM 音频播放器，`Play/Pause/Seek/Volume/SetAudioOutput` 在专用串行命令线程执行，`Stop/Dispose` 在独立清理线程执行；UI 线程只发命令，不等待 LibVLC 返回。
+- 每次播放递增 generation；停止时先摘除 `_player`、清空 `_activeAudioScene`，再把旧播放器交给后台清理。旧 `Play()` 即使仍在阻塞，返回后也不会重新挂上已停止的播放器。
+- `MediaPlayerStateCache` 订阅 `TimeChanged/LengthChanged/Playing/Paused/Stopped/EndReached/EncounteredError`，PGM/PVW 信息、按钮和进度条只读缓存，不再从 UI 线程查询 `Time/Length/IsPlaying`。
+- 拖动进度条时只更新滑块和文字，鼠标释放时执行一次 seek；PVW 预览 seek 在后台线程执行，推入 PGM 时使用 `_pvwSeekPosition` 续播。
+- 视频播放器释放、PVW 预览释放、音量/音频输出更新、逐帧控制全部移出 UI 线程；异步创建的视频在 `_activeVisualScene` 已变化时丢弃，避免 A.MP4→B.MP4 保存时旧播放器回挂。
+- PVW 预览的 `StartPvwPreview()` 使用 assigned/generation 双重保护，`StopPvwPreview()` 与异步 `Play()` 竞态时不会重复释放播放器。
+
+### 节目单 MISSING 检测
+
+- 新增 `SceneAvailabilityService`：本地媒体/图片检查 `File.Exists`；外部窗口和应用窗口通过 `ExternalWindowService.Exists(title, processName)` 在当前可见窗口列表中匹配；URL、文本、占位节目不按文件缺失处理。
+- `SceneDefinition` 新增仅运行时使用的 `IsMissing`、`MissingReason`（`[JsonIgnore]`），不写入 Profile；`RefreshSceneList()`、启动加载、Profile 导入、保存/删除节目和侧栏“重新检测”都会刷新。
+- 节目卡缩略图左下角显示红色 `MISSING` 徽标，卡片边框变红，ToolTip 显示完整路径或窗口标题/进程；PVW 也显示 `MISSING · 原因`。
+- `ActivateScene()` 在推入前重新检测；MISSING 节目直接拒绝，不创建 LibVLC 播放器、不激活外部窗口，只在状态栏说明原因。
+
+### SETUP 安装包
+
+- 新增 `installer/SceneDirector.iss`，使用 Inno Setup 将 `dotnet publish --self-contained true` 输出打包为 `SceneDirector-v261210A-Setup.exe`。
+- 默认安装到 `%LocalAppData%\Programs\SceneDirector`，`PrivilegesRequired=lowest`；创建开始菜单快捷方式，桌面快捷方式为可选任务。
+- 不添加任何 `[InstallDelete]`/`[UninstallDelete]` 清理 `%AppData%\SceneDirector`；覆盖安装只更新程序文件，保留 Profile、设置、备份、截图、录屏和日志。
+- Windows CI 在 publish 后安装 Inno Setup、生成 SETUP、输出 `SHA256SUMS.txt`，并同时上传 `SceneDirector-win-x64` 与 `SceneDirector-Setup` 两个 artifact。
+
 ## v261209A 彩排、进度控制、音频诊断与布局调整
 
 ### 本机彩排

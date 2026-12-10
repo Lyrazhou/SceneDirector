@@ -731,3 +731,118 @@ System.Windows.Markup.XamlParseException: 在“System.Windows.Markup.StaticReso
 - PPT 独占默认设备时，界面能明确提示原因，而不是静默无声。
 - 存在第二输出设备时，用户可在设置中切换并恢复音频。
 - PPT 退出或释放设备后，音频可自动恢复或一键重试。
+
+## 2026-12-10
+
+### BUG-2026-12-10-01 播放 MP3 后推入、停止或拖动进度条死机
+
+**状态：** 已在 v261210A 实施。
+
+**用户原话：**
+
+> 经测试又出现死机现象，而且可以重现。每次都是出在播放MP3节目。推送后无反应，点击STOP或拖动进度条则奔溃（死机）；在某次编辑节目把A.MP4改为B.MP4的过程中也出现死机；
+
+**现象与复现路径：**
+
+- 播放一条 MP3 节目，推入 PGM 后界面无响应，播放没有正常开始。
+- 随后点击该节目的 STOP，或拖动 PGM/PVW 进度条，界面卡死。
+- 另有一次在节目编辑器中把 A.MP4 改成 B.MP4，保存过程中也出现死机。
+- 目前无法从描述判断是未处理异常导致的进程退出，还是 LibVLC 同步调用阻塞导致的“未响应”；需要结合 `%AppData%\SceneDirector\media.log` 和 `crash-logs` 区分。
+
+**已排查的代码线索：**
+
+- `PlayAudioScene()` 在 UI 线程先调用 `StopAudioPlayer()`，内部同步执行 `_audioPlayer.Stop()` 和 `Dispose()`，然后创建新播放器。LibVLC 3.x 的 `libvlc_media_player_stop` 是同步阻塞调用；播放器正在连接、缓冲或音频设备异常时可能长时间不返回。LibVLCSharp 官方 issue #214 记录了该行为，并建议把旧播放器置空后交给后台线程释放。
+- `StopAudioPlayer()` 没有先把字段置空再停止；停止过程中若触发事件或再次进入清理逻辑，容易重入。
+- `PlayAudioScene()` 的 `Playing` 事件处理器直接在 LibVLC 事件线程上执行 `_audioPlayer.Time = ...`。在 LibVLC 回调线程内做同步 seek 可能阻塞或重入。
+- `PgmProgress_OnValueChanged` 和 `PvwProgress_OnValueChanged` 每次值变化都立即同步 seek；拖动进度条会高频触发，可能向 LibVLC 发送大量阻塞调用。
+- `UpdateMediaProgress()` 每 250ms 在 UI 线程直接读取 `_audioPlayer.Time`、`.Length`、`.IsPlaying`；这些属性是同步 P/Invoke，LibVLC 内部卡住时会把 WPF UI 一起冻住。
+- `AudioOutputCatalog.Apply()` 在 UI 线程调用 `SetAudioOutput`、`SetOutputDevice` 和 `OutputDevice`，同样可能被驱动或独占设备拖住。
+- `StopAndRemoveVideo()` 也在 UI 线程同步 `Stop()`/`Dispose()`，A.MP4 改 B.MP4 的死机可能和缩略图任务、旧视频播放器切换同时发生有关。
+
+**建议修复方案：**
+
+1. 将音频生命周期从 UI 线程隔离：新增一个串行的音频播放协调器，把 `Play`、`Stop`、`Dispose`、`SetAudioOutput`、`SetOutputDevice` 放到单一后台线程执行；UI 线程只发命令、更新状态，不再直接等待 LibVLC 调用。
+2. 停止时先摘除事件、快照并清空 `_audioPlayer`/`_activeAudioScene`，再把旧播放器交给后台清理，不等待 `Stop()` 返回；后台清理失败只写日志，不影响界面。
+3. 播放开始也改为后台执行，使用 generation token 丢弃过期结果；播放器创建、媒体加载、输出模块设置都不在 UI 线程同步完成。
+4. LibVLC 事件回调只更新线程安全缓存或 `Dispatcher.BeginInvoke`，不在回调线程直接 `Time = ...`、`Stop()` 或 `Dispose()`。
+5. 订阅 `TimeChanged`、`LengthChanged`、`StateChanged`，把时间和时长缓存到字段；250ms UI 计时器只读缓存，不再每 tick 查询 LibVLC。
+6. 拖动进度条时只更新文字和滑块，不 seek；在 `DragCompleted` 或鼠标释放时执行一次 seek，并对键盘/点击产生的 `ValueChanged` 做节流。
+7. seek 前检查播放器状态，仅在 `Playing` 或 `Paused` 时执行；其他状态保存为 pending position，等 `Playing` 后由 Dispatcher 应用。
+8. 视频缩略图与播放器切换纳入同一媒体工作队列；编辑器保存 A→B 时取消旧缩略图任务，确认不会和旧播放器停止并发。
+9. 给所有媒体命令增加带时间戳的日志：命令开始、完成、异常、耗时；界面卡住时至少能看出卡在哪个调用。
+
+**需要用户提供的排查材料：**
+
+- `%AppData%\SceneDirector\media.log` 最后 100 行，重点看 `音频开始`、`音频输出设置`、`播放器状态`、`LibVLC Error` 附近。
+- `%AppData%\SceneDirector\crash-logs` 下最新崩溃报告；如果没有新文件，说明更可能是卡死而非异常退出。
+- 出问题的 MP3 和 MP4 文件路径、大小、编码信息；换一个 MP3 或 WAV 是否同样复现。
+- 当时“演示设置 → 音频输出”选择的模块和设备；是否同时开着 PowerPoint、浏览器、其他播放器。
+
+**验收标准：**
+
+- 连续推入 MP3、停止、暂停、拖动进度条，界面保持响应，不出现“未响应”或崩溃。
+- 播放中拖动进度条只触发一次 seek；PVW 音频拖拽不阻塞 UI。
+- 结束演播、退出彩排、关闭主窗口时，媒体清理不阻塞界面；即使后台 LibVLC 清理线程卡住，窗口仍可正常关闭。
+- 日志能定位每个媒体命令的开始、完成和异常。
+
+**v261210A 实施摘要：**
+
+- 新增 `Services/AudioPlaybackService.cs`：专用命令线程、独立清理线程、generation token、`_pendingSeekMs` 和播放器快照；`Play()` 在挂载播放器后执行，Stop 可立即摘除；过期 Play 返回后不会重新挂上。
+- 新增 `Services/MediaPlayerStateCache.cs`：PGM/PVW/视频播放器的时间、时长、播放状态全部由事件缓存，UI 线程不再直接读取 LibVLC 属性。
+- `MainWindow` 的 PGM 信息、PVW 推入定位、PVW 逐帧、PGM 逐帧、音量/音频输出更新、视频释放和 PVW 预览释放均移出 UI 线程；PVW 预览使用 assigned/generation 双保护，避免与 Stop 竞态时重复 Dispose。
+- 进度条拖动只在鼠标释放时 seek；PVW 音频载入完成后显示“音频预览已就绪 · 点击 ▶ 预听”。
+
+### FEAT-2026-12-10-02 节目单 MISSING 检测与醒目标记
+
+**状态：** 已在 v261210A 实施。
+
+**用户原话：**
+
+> 请增加文件是否存在的检测功能，载入节目单后，如发现个别节目在硬盘上不存在或windows窗口找不到，则在节目条上亮灯，醒目提示“MISSING”
+
+**检测范围建议：**
+
+- 本地媒体、图片：`File.Exists`；相对路径按配置目录解析；不存在时标记 `MISSING`，ToolTip 显示完整路径。
+- 外部窗口：按标题关键词和进程名在当前可见窗口列表中匹配；找不到时标记 `MISSING`。
+- 应用程序：当前实现主要是占位/窗口节目；若 `Source` 为空或匹配不到目标窗口，标记 `MISSING`。是否按可执行文件路径检测，需要在实施前确认。
+- URL：不按“文件不存在”处理；网络失败和本地文件缺失语义不同，建议不标记 `MISSING`，必要时显示“未检测”。
+- 文本、保底图、占位节目：不标记 `MISSING`。
+
+**界面与交互方案：**
+
+- `SceneDefinition` 增加仅运行时使用的 `IsMissing`、`MissingReason`（`[JsonIgnore]`），不写入 Profile。
+- 新增 `SceneAvailabilityService`，集中计算每个节目的可用状态；载入 Profile、保存/删除节目、刷新窗口列表后统一刷新。
+- 左侧节目卡在缩略图或 ID 旁显示红色 `MISSING` 灯/徽标，卡片边框变红；ToolTip 显示“文件不存在：完整路径”或“未找到窗口：标题/进程”。
+- 推入 `MISSING` 节目时拒绝调用 LibVLC/窗口激活，只在状态栏给出明确原因，避免再次触发媒体死机。
+- 编辑器打开不存在的路径时显示红色警告，但允许保存，方便用户修复路径。
+- 可在侧栏加“重新检测”按钮；文件重新出现（如 U 盘重新插入）后手动或定时刷新清除标记。定时检测不宜过频，避免扫描磁盘和枚举窗口影响演出。
+
+**验收标准：**
+
+- 载入包含失效文件的 Profile 后，对应节目条立即出现红色 `MISSING` 标记，其他节目不受影响。
+- 删除或移走媒体文件后重新检测，标记出现；文件恢复后重新检测，标记消失。
+- 外部窗口未打开时，对应窗口节目显示 `MISSING`；窗口打开后刷新可清除。
+- 点击 `MISSING` 节目不会启动 LibVLC 播放器，不会造成界面卡死，状态栏说明缺失原因。
+- 正常节目的缩略图、快捷键、音量、推入和编辑功能不受影响。
+
+**v261210A 实施摘要：**
+
+- 新增 `Services/SceneAvailabilityService.cs` 和 `ExternalWindowService.Exists/FindVisibleWindow`；`SceneDefinition` 增加 `[JsonIgnore] IsMissing/MissingReason`。
+- 左侧节目卡增加红色 `MISSING` 徽标、红色边框、ToolTip 原因；侧栏增加“重新检测”按钮；PVW 占位区显示 `MISSING · 原因`。
+- 启动加载、`RefreshSceneList()`、Profile 导入、保存/删除节目、点击“重新检测”都会刷新；`ActivateScene()` 推入前再次检测并拒绝 MISSING 节目。
+- URL、文本、占位节目不按本地文件缺失处理；外部窗口/应用窗口按标题关键词和进程名匹配。
+
+### FEAT-2026-12-10-03 Windows SETUP 安装包
+
+**状态：** 已在 v261210A 实施。
+
+**用户原话：**
+
+> 开始修改，按这个方案实施，完成后，提供SETUP给我
+
+**实施摘要：**
+
+- 新增 `installer/SceneDirector.iss`，使用 Inno Setup 6 打包 `dotnet publish --self-contained true` 输出。
+- 安装到 `%LocalAppData%\Programs\SceneDirector`，`PrivilegesRequired=lowest`，创建开始菜单快捷方式和可选桌面快捷方式。
+- 输出 `SceneDirector-v261210A-Setup.exe`；覆盖安装只更新程序文件，不包含任何清理 `%AppData%\SceneDirector` 的指令，保留 Profile、设置、备份、截图、录屏和日志。
+- Windows CI 在 publish 后安装 Inno Setup、生成 SETUP 和 `SHA256SUMS.txt`，上传 `SceneDirector-win-x64` 与 `SceneDirector-Setup` 两个 artifact。

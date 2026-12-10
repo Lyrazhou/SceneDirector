@@ -50,22 +50,17 @@ public sealed class ExternalWindowService
     public bool TryActivate(string titleOrKeyword, string? processName) =>
         TryActivate(titleOrKeyword, processName, null);
 
+    public bool Exists(string titleOrKeyword, string? processName = null) =>
+        FindVisibleWindow(titleOrKeyword, processName) is not null;
+
+    public bool Exists(string titleOrKeyword, string? processName, IReadOnlyList<VisibleWindowInfo>? windows) =>
+        FindVisibleWindow(titleOrKeyword, processName, windows) is not null;
+
     public bool TryActivate(string titleOrKeyword, string? processName, string? displayDeviceName)
     {
         if (string.IsNullOrWhiteSpace(titleOrKeyword)) return false;
 
-        var windows = ListVisibleWindows();
-        VisibleWindowInfo? match = null;
-        if (!string.IsNullOrWhiteSpace(processName))
-        {
-            var normalizedProcessName = NormalizeProcessName(processName);
-            var processMatches = windows.Where(window =>
-                string.Equals(NormalizeProcessName(window.ProcessName), normalizedProcessName, StringComparison.OrdinalIgnoreCase)).ToList();
-            match = processMatches.FirstOrDefault(window => window.Title.Contains(titleOrKeyword, StringComparison.OrdinalIgnoreCase));
-            if (match is null && processMatches.Count == 1) match = processMatches[0];
-        }
-        match ??= windows.FirstOrDefault(window =>
-            window.Title.Contains(titleOrKeyword, StringComparison.OrdinalIgnoreCase));
+        var match = FindVisibleWindow(titleOrKeyword, processName);
         if (match is null) return false;
 
         try
@@ -81,6 +76,25 @@ public sealed class ExternalWindowService
             // The window may have closed between enumeration and activation.
             return false;
         }
+    }
+
+    private VisibleWindowInfo? FindVisibleWindow(string titleOrKeyword, string? processName,
+        IReadOnlyList<VisibleWindowInfo>? windows = null)
+    {
+        if (string.IsNullOrWhiteSpace(titleOrKeyword)) return null;
+        windows ??= ListVisibleWindows();
+        if (!string.IsNullOrWhiteSpace(processName))
+        {
+            var normalizedProcessName = NormalizeProcessName(processName);
+            var processMatches = windows.Where(window =>
+                string.Equals(NormalizeProcessName(window.ProcessName), normalizedProcessName, StringComparison.OrdinalIgnoreCase)).ToList();
+            var processMatch = processMatches.FirstOrDefault(window =>
+                window.Title.Contains(titleOrKeyword, StringComparison.OrdinalIgnoreCase));
+            if (processMatch is not null) return processMatch;
+            if (processMatches.Count == 1) return processMatches[0];
+        }
+        return windows.FirstOrDefault(window =>
+            window.Title.Contains(titleOrKeyword, StringComparison.OrdinalIgnoreCase));
     }
 
     private static void MoveToDisplay(IntPtr hWnd, string? deviceName)

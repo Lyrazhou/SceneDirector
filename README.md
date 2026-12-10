@@ -6,9 +6,17 @@
 
 **天琴工作室（Lyra Studio）出品 / 海舟（Lyrazhou）制作**
 
-当前版本：`v261209A`
+当前版本：`v261210A`
 
 版本号规则：`v + YYMMDD + 当日版本序号`，当日序号使用 `A、B、C、D...` 递增。例如同一天的第二个构建版本为 `v261130B`。
+
+## v261210A 更新
+
+- 修复 MP3 推入后无反应、点击 STOP 或拖动进度条死机：新增独立音频命令线程与清理线程，所有 `Play`、`Pause`、`Seek`、`SetAudioOutput` 不再在 UI 线程执行；停止时先摘除旧播放器再后台 `Stop/Dispose`，过期播放结果通过 generation token 丢弃。新增 `MediaPlayerStateCache`，250ms 刷新只读缓存，不再直接查询 LibVLC 的 `Time/Length/IsPlaying`。
+- 修复把 A.MP4 改为 B.MP4 时编辑死机：视频播放器释放、PVW 预览释放、音量/音频输出更新、逐帧控制全部移出 UI 线程；异步创建的视频在节目已切换时会丢弃，不再把旧播放器回挂到新画面。
+- 新增节目单 MISSING 检测：载入 Profile、保存/删除节目、切换演播方案或点击侧栏“重新检测”时，检查本地媒体/图片是否存在、外部窗口/应用窗口是否可找到；失效节目卡显示红色 MISSING 徽标和红色边框，ToolTip 给出完整路径或窗口标题/进程。推入 MISSING 节目会直接拒绝并说明原因，不会启动 LibVLC。
+- 新增 Windows SETUP 安装包：CI 在自包含发布后使用 Inno Setup 生成 `SceneDirector-v261210A-Setup.exe`，安装到 `%LocalAppData%\Programs\SceneDirector`，创建开始菜单/可选桌面快捷方式；覆盖安装不删除 `%AppData%\SceneDirector` 中的 Profile、设置、备份、截图和日志。
+- PGM/PVW 进度条拖动改为释放时 seek，减少拖动过程中的高频 LibVLC 调用；PVW 音频预览载入完成后显示“音频预览已就绪 · 点击 ▶ 预听”。
 
 ## v261209A 更新
 
@@ -104,9 +112,11 @@
 - 主控台顶部以大数字显示系统时间、演出时长、CPU 与内存占用；演出时长从点击“演播开始！”起计时
 - 本机彩排模式：单显示器下把视频、图片、文字、网页和音频全部调度到 PGM 窗口，外部窗口只显示占位；与正式演播互斥，黑场只影响 PGM
 - PGM/PVW 音视频进度条支持拖拽定位；PVW 视频定格首帧、音频可预听，推入 PGM 后从 PVW 定位点续播；PGM/PVW 提供独立暂停/继续按钮
+- 节目单 MISSING 检测：本地文件不存在、外部/应用窗口找不到时红色亮灯，推入前拦截并说明原因
+- Windows SETUP 安装包：自包含 .NET 8 与 LibVLC，覆盖升级保留用户 Profile 与数据目录
 - 未处理异常尽力写入本机 `%AppData%\\SceneDirector\\crash-logs`，日志不上传网络
 
-当前版本已完成阶段二媒体引擎升级、阶段三多显示器与外部窗口调度，以及阶段四前三项工具；录屏系统音频、正式安装包仍在后续收尾阶段。
+当前版本已完成阶段二媒体引擎升级、阶段三多显示器与外部窗口调度、阶段四前三项工具，以及正式 SETUP 安装包；录屏系统音频仍在后续收尾阶段。
 
 ## 构建
 
@@ -116,7 +126,12 @@
 dotnet restore
 dotnet build -c Release --arch x64
 dotnet publish -c Release -r win-x64 --self-contained true -o artifacts/SceneDirector-win-x64
+"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\SceneDirector.iss
 ```
+
+`ISCC.exe` 会读取 `installer/SceneDirector.iss`，把发布目录打包到
+`artifacts/SceneDirector-Setup/SceneDirector-v261210A-Setup.exe`。安装包为自包含版本，
+目标机器无需预装 .NET 8 Desktop Runtime；覆盖安装不会删除 `%AppData%\SceneDirector` 用户数据。
 
 也可以推送到 GitHub，由 Actions 在 Windows Runner 上自动生成 `SceneDirector-win-x64` 构建产物。
 

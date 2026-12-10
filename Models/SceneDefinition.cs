@@ -51,6 +51,8 @@ public sealed record SceneDefinition(
     private double _volume = 1.0;
     private ImageSource? _thumbnail;
     private bool _isOnAir;
+    private bool _isMissing;
+    private string _missingReason = string.Empty;
 
     public double Volume
     {
@@ -84,6 +86,32 @@ public sealed record SceneDefinition(
         {
             if (_isOnAir == value) return;
             _isOnAir = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>节目引用的文件或窗口当前是否不可用；仅用于界面提示，不写入 Profile。</summary>
+    [JsonIgnore]
+    public bool IsMissing
+    {
+        get => _isMissing;
+        set
+        {
+            if (_isMissing == value) return;
+            _isMissing = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>不可用原因，例如“文件不存在”或“未找到窗口”。</summary>
+    [JsonIgnore]
+    public string MissingReason
+    {
+        get => _missingReason;
+        set
+        {
+            if (string.Equals(_missingReason, value, StringComparison.Ordinal)) return;
+            _missingReason = value;
             OnPropertyChanged();
         }
     }

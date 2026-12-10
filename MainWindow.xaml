@@ -107,7 +107,11 @@
                             <TextBlock Text="节目单" FontSize="17" FontWeight="Bold"/>
                             <TextBlock Text="SCENE LIST" Foreground="#4FD1C5" FontSize="9" FontWeight="Bold" Margin="0,1,0,0"/>
                         </StackPanel>
-                        <TextBlock x:Name="SceneCountText" Text="0 条" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#7E93A8" FontSize="11"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <TextBlock x:Name="SceneCountText" Text="0 条" VerticalAlignment="Center" Foreground="#7E93A8" FontSize="11" Margin="0,0,8,0"/>
+                            <Button Content="重新检测" Click="RefreshSceneAvailability_OnClick" Style="{StaticResource CompactButton}"
+                                    Padding="8,3" FontSize="10.5" ToolTip="重新检查本地文件是否存在、外部窗口是否已打开"/>
+                        </StackPanel>
                     </Grid>
                     <Grid>
                         <ListBox x:Name="SceneList" SelectionChanged="SceneList_OnSelectionChanged"
@@ -133,7 +137,8 @@
                             </ListBox.ItemContainerStyle>
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
-                                    <Border x:Name="SceneCard" Padding="8" CornerRadius="8" BorderThickness="1" Tag="{Binding}">
+                                    <Border x:Name="SceneCard" Padding="8" CornerRadius="8" BorderThickness="1" Tag="{Binding}"
+                                            ToolTip="{Binding MissingReason}">
                                         <Border.ContextMenu>
                                             <ContextMenu>
                                                 <MenuItem Header="编辑设置" Click="EditSceneFromContextMenu_OnClick"/>
@@ -152,6 +157,10 @@
                                                         <Setter Property="BorderBrush" Value="#FF453A"/>
                                                         <Setter Property="Background" Value="#251417"/>
                                                     </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsMissing}" Value="True">
+                                                        <Setter Property="BorderBrush" Value="#FF2D55"/>
+                                                        <Setter Property="Background" Value="#2A1118"/>
+                                                    </DataTrigger>
                                                 </Style.Triggers>
                                             </Style>
                                         </Border.Style>
@@ -161,6 +170,21 @@
                                                 <Grid>
                                                     <TextBlock Text="{Binding TypeGlyph}" FontSize="20" Foreground="#35506A" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                     <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                                                    <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Background="#FF1F3A"
+                                                            CornerRadius="3" Padding="5,2" Margin="2" ToolTip="{Binding MissingReason}"
+                                                            Panel.ZIndex="2">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsMissing}" Value="True">
+                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                        <TextBlock Text="● MISSING" Foreground="White" FontSize="9.5" FontWeight="Bold"/>
+                                                    </Border>
                                                 </Grid>
                                             </Border>
                                             <StackPanel Grid.Column="1" Margin="9,0,0,0">

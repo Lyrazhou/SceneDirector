@@ -23,8 +23,22 @@ jobs:
         run: dotnet build SceneDirector.csproj --configuration Release --no-restore --arch x64
       - name: Publish self-contained Windows build
         run: dotnet publish SceneDirector.csproj --configuration Release --runtime win-x64 --self-contained true --output artifacts/SceneDirector-win-x64
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Build SETUP installer
+        shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\SceneDirector.iss
+          Get-FileHash artifacts\SceneDirector-Setup\*.exe -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $([IO.Path]::GetFileName($_.Path))" } |
+            Set-Content artifacts\SceneDirector-Setup\SHA256SUMS.txt -Encoding ascii
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: SceneDirector-win-x64
           path: artifacts/SceneDirector-win-x64
+      - name: Upload SETUP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SceneDirector-Setup
+          path: artifacts/SceneDirector-Setup
