@@ -100,6 +100,19 @@ public partial class MainWindow : Window
     private static readonly Brush LoadNormalBrush = FrozenBrush(0x3D, 0xDC, 0x97);
     private static readonly Brush LoadWarningBrush = FrozenBrush(0xFF, 0xB0, 0x20);
     private static readonly Brush LoadCriticalBrush = FrozenBrush(0xFF, 0x45, 0x3A);
+    private static readonly Brush[] SceneCardBackgrounds =
+    [
+        FrozenBrush(0x20, 0x3A, 0x4D),
+        FrozenBrush(0x3A, 0x27, 0x47),
+        FrozenBrush(0x20, 0x40, 0x38),
+        FrozenBrush(0x46, 0x34, 0x20),
+        FrozenBrush(0x2E, 0x2D, 0x4D),
+        FrozenBrush(0x1D, 0x40, 0x45),
+        FrozenBrush(0x46, 0x25, 0x35),
+        FrozenBrush(0x32, 0x43, 0x22),
+        FrozenBrush(0x46, 0x3D, 0x20),
+        FrozenBrush(0x24, 0x37, 0x4A)
+    ];
     private readonly List<SceneDefinition> _scenes =
     [
         new("ppt-a", "PPT-A", "Ctrl + Shift + F1", SceneSourceKind.ExternalWindow, "PowerPoint 窗口", "切换到已打开的 PPT-A"),
@@ -154,6 +167,7 @@ public partial class MainWindow : Window
         UpdateAudioOutputLabel();
         LoadSafeBackground();
         UpdateShortcutTooltips();
+        AssignSceneCardBackgrounds();
         SceneList.ItemsSource = _scenes;
         SceneCountText.Text = $"{_scenes.Count} 条节目";
         SceneEmptyHint.Visibility = _scenes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -523,7 +537,8 @@ public partial class MainWindow : Window
 
     private void SetAsNext_OnClick(object sender, RoutedEventArgs e)
     {
-        var current = CurrentProgramScene();
+        var current = CurrentProgramScene() ??
+                      (_currentScene is { } fallback && _scenes.Contains(fallback) ? fallback : null);
         if (current is null)
         {
             StatusText.Text = "当前没有正在播放的节目，无法设定下一节目。";
@@ -561,7 +576,9 @@ public partial class MainWindow : Window
 
         _manualNextScene = _pvwScene;
         _manualNextSceneOwnerId = current.Id;
-        UpdatePgmNextScenePanel();
+        UpdatePgmPanel();
+        MediaLogService.Write($"设定下一节目：owner={current.Id} next={_pvwScene.Id} " +
+                              $"activeVisual={_activeVisualScene?.Id ?? "null"} activeAudio={_activeAudioScene?.Id ?? "null"}");
         StatusText.Text = $"已设定下一节目：{current.Name} → {_pvwScene.Name}（不会立即推入）";
     }
 
@@ -1088,6 +1105,7 @@ public partial class MainWindow : Window
     private void RefreshSceneList(int selectedIndex)
     {
         RefreshSceneAvailability();
+        AssignSceneCardBackgrounds();
         SceneList.ItemsSource = null;
         SceneList.ItemsSource = _scenes;
         SceneCountText.Text = $"{_scenes.Count} 条节目";
@@ -1110,6 +1128,12 @@ public partial class MainWindow : Window
             return;
         }
         SceneList.SelectedIndex = Math.Clamp(selectedIndex, 0, _scenes.Count - 1);
+    }
+
+    private void AssignSceneCardBackgrounds()
+    {
+        for (var i = 0; i < _scenes.Count; i++)
+            _scenes[i].CardBackground = SceneCardBackgrounds[i % SceneCardBackgrounds.Length];
     }
 
     private void RefreshSceneAvailability()
@@ -1540,12 +1564,10 @@ public partial class MainWindow : Window
         try
         {
             var settings = _appSettings;
+            MediaLogService.Write($"PVW 播放器创建开始：{path}");
             player = await Task.Run(() =>
-            {
-                var created = new MediaPlayer(_libVlc) { Volume = ToVlcVolume(scene.Volume) };
-                ApplyAudioSettings(created, settings, "PVW预览");
-                return created;
-            });
+                new MediaPlayer(_libVlc) { Volume = ToVlcVolume(scene.Volume) });
+            MediaLogService.Write($"PVW 播放器创建完成：{path}");
             if (generation != _pvwPreviewGeneration || _pvwScene?.Id != scene.Id)
             {
                 DisposePreviewPlayer(player);
@@ -1559,6 +1581,8 @@ public partial class MainWindow : Window
             _pvwPreviewSceneId = scene.Id;
             PvwVideoView.MediaPlayer = player;
             PvwVideoView.Visibility = scene.IsVideoScene ? Visibility.Visible : Visibility.Collapsed;
+            MediaLogService.Write($"PVW 视图已挂载：{path} video={scene.IsVideoScene}");
+            _ = Task.Run(() => ApplyAudioSettings(player, settings, "PVW预览"));
 
             player.EncounteredError += (_, _) => Dispatcher.BeginInvoke(new Action(() =>
             {
@@ -2634,7 +2658,8 @@ public partial class MainWindow : Window
 
     private void UpdatePgmNextScenePanel()
     {
-        var current = _activeVisualScene ?? _activeAudioScene;
+        var current = _activeVisualScene ?? _activeAudioScene ??
+                      (_currentScene is { } fallback && _scenes.Contains(fallback) ? fallback : null);
         var next = current is null ? null : ResolveNextScene(current);
         var applicable = current is not null &&
                          current.SourceKind is not SceneSourceKind.ExternalWindow and not SceneSourceKind.Application &&
@@ -3349,7 +3374,12 @@ public partial class MainWindow : Window
 
     private async void ShowVideoScene(SceneDefinition scene)
     {
-        if (_activeVisualScene?.Id != scene.Id) return;
+        MediaLogService.Write($"视频请求：{scene.Id} {scene.Source} active={_activeVisualScene?.Id ?? "null"}");
+        if (_activeVisualScene?.Id != scene.Id)
+        {
+            MediaLogService.Write($"视频请求已丢弃：{scene.Id}，当前 active={_activeVisualScene?.Id ?? "null"}");
+            return;
+        }
         try
         {
             var pendingStart = TakePendingStartPosition(scene);
@@ -3366,16 +3396,14 @@ public partial class MainWindow : Window
                 if (!File.Exists(path))
                 {
                     StatusText.Text = $"找不到视频文件：{path}";
+                    UpdatePgmPanel();
                     return;
                 }
 
                 var settings = _appSettings;
-                var player = await Task.Run(() =>
-                {
-                    var createdPlayer = new MediaPlayer(_libVlc);
-                    ApplyAudioSettings(createdPlayer, settings, "PGM视频");
-                    return createdPlayer;
-                });
+                MediaLogService.Write($"视频播放器创建开始：{path}");
+                var player = await Task.Run(() => new MediaPlayer(_libVlc));
+                MediaLogService.Write($"视频播放器创建完成：{path}");
                 if (_activeVisualScene?.Id != scene.Id)
                 {
                     _ = Task.Run(() =>
@@ -3417,6 +3445,10 @@ public partial class MainWindow : Window
                 playback = new VideoPlayback(player, view);
                 _videoPlayers[scene.Id] = playback;
                 VideoPlayerHost.Children.Add(view);
+                MediaLogService.Write($"视频视图已加入：{path}");
+                // 音频输出设置不能挡住视频视图创建和 Play()。即使设备初始化卡住，
+                // 画面也应先显示；设置失败只写日志，由播放错误提示用户换设备。
+                _ = Task.Run(() => ApplyAudioSettings(player, settings, "PGM视频"));
             }
 
             if (_activeVisualScene?.Id != scene.Id)
@@ -3445,14 +3477,17 @@ public partial class MainWindow : Window
                     return false;
                 }
             });
+            MediaLogService.Write($"视频 Play 返回：{scene.Source} started={started}");
             if (_activeVisualScene?.Id != scene.Id)
                 return;
             if (!started)
             {
                 ReportMediaFailure("视频", scene.Source);
                 StopAndRemoveVideo(scene.Id, playback);
-                _activeVisualScene = null;
                 ShowSafeBackground();
+                // 即使视频未能解码，也保留当前节目在 PGM 的信息，让 NEXT 区域仍能提示
+                // 用户设定的下一条节目；否则会错误地显示“暂无下一节目”。
+                UpdatePgmPanel();
                 return;
             }
             SafeBackgroundText.Visibility = Visibility.Collapsed;
@@ -3463,6 +3498,8 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             StatusText.Text = $"视频文件打开失败：{ex.Message}";
+            MediaLogService.Write($"视频文件打开失败：{scene.Id} {ex.GetType().Name}: {ex.Message}");
+            UpdatePgmPanel();
         }
     }
 

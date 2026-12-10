@@ -1,6 +1,6 @@
 ﻿#define MyAppName "场景导播台 SceneDirector"
-#define MyAppVersion "261210A"
-#define MyAppNumericVersion "1.0.2612.10"
+#define MyAppVersion "261210B"
+#define MyAppNumericVersion "1.0.2612.11"
 #define MyAppPublisher "天琴工作室（Lyra Studio）"
 #define MyAppURL "https://github.com/Lyrazhou/SceneDirector"
 #define MyAppExeName "SceneDirector.exe"

@@ -146,12 +146,11 @@
                                         </Border.ContextMenu>
                                         <Border.Style>
                                             <Style TargetType="Border">
-                                                <Setter Property="Background" Value="#131E29"/>
+                                                <Setter Property="Background" Value="{Binding CardBackground}"/>
                                                 <Setter Property="BorderBrush" Value="Transparent"/>
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=ListBoxItem}, Path=IsSelected}" Value="True">
                                                         <Setter Property="BorderBrush" Value="#FFD60A"/>
-                                                        <Setter Property="Background" Value="#1D2530"/>
                                                     </DataTrigger>
                                                     <DataTrigger Binding="{Binding IsOnAir}" Value="True">
                                                         <Setter Property="BorderBrush" Value="#FF453A"/>

@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
 using System.Windows.Media;
+using MediaBrush = System.Windows.Media.Brush;
 
 namespace SceneDirector.Models;
 
@@ -50,6 +51,7 @@ public sealed record SceneDefinition(
     private static readonly string[] AudioExtensions = [".mp3", ".wav", ".aac", ".m4a", ".wma", ".flac"];
     private double _volume = 1.0;
     private ImageSource? _thumbnail;
+    private MediaBrush? _cardBackground;
     private bool _isOnAir;
     private bool _isMissing;
     private string _missingReason = string.Empty;
@@ -73,6 +75,19 @@ public sealed record SceneDefinition(
         set
         {
             _thumbnail = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>节目条背景色，仅用于主控台区分节目，不写入 Profile。</summary>
+    [JsonIgnore]
+    public MediaBrush? CardBackground
+    {
+        get => _cardBackground;
+        set
+        {
+            if (ReferenceEquals(_cardBackground, value)) return;
+            _cardBackground = value;
             OnPropertyChanged();
         }
     }

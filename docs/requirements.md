@@ -140,6 +140,25 @@ SceneDirector 是单机 Windows 场景导播台。管理员和使用者是同一
 - 该缺陷与 v261207B 修复的缩略图线程阻塞无关；v261207B 的线程修复继续保留。
 - 导播台功能与界面不变。
 
+## v261210B 视频显示、NEXT 刷新与彩色节目卡
+
+### 视频/PVW 创建顺序解耦
+
+- 问题路径：`ShowVideoScene()` 在创建 `VideoView` 之前 `await` 一个同时创建 `MediaPlayer` 并调用 `ApplyAudioSettings()` 的任务。音频设备异常或 WASAPI 初始化阻塞时，后台任务不返回，视频视图永远不会挂到 PGM，`_videoPlayers` 也没有条目。
+- 修复：播放器创建与音频设置分离。先快速创建 `MediaPlayer`，立即创建并加入 `VideoView`，再在后台启动 `Play()`；`ApplyAudioSettings()` 作为独立的 fire-and-forget 任务，失败只记录日志，不阻断画面。
+- PVW 的 `StartPvwPreview()` 同样先挂载播放器和视频视图，再后台应用音频设置，保证视频预览和本地彩排不被音频初始化卡住。
+- `ShowVideoScene()` 增加请求、播放器创建、视图加入、Play 返回和失败日志；视频文件不存在、播放失败、异常路径都会刷新 PGM 并保留当前节目信息。
+
+### NEXT 面板刷新
+
+- `SetAsNext_OnClick()` 设置手动下一节目后改为调用 `UpdatePgmPanel()`，同时刷新 NEXT 标题、类型、快捷键、简介和缩略图。
+- 视频启动失败时不再立即清空 `_activeVisualScene`，避免 `UpdatePgmNextScenePanel()` 因当前节目为空而显示“暂无下一节目”。
+
+### 彩色节目卡
+
+- `SceneDefinition` 新增 `[JsonIgnore] CardBackground` 画刷，仅用于界面，不写入 Profile。
+- `RefreshSceneList()` 与启动加载按节目索引分配低饱和度深色色块；选中状态只覆盖黄色边框，在播和 MISSING 仍使用红色状态背景。
+
 ## v261210A 媒体线程隔离、MISSING 检测与 SETUP 安装包
 
 ### MP3 与视频编辑死机修复

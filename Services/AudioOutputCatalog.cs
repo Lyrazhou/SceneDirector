@@ -85,15 +85,10 @@ public static class AudioOutputCatalog
                                   $"{ex.GetType().Name}: {ex.Message}");
         }
 
-        try
-        {
-            MediaLogService.Write($"播放器状态：{owner} volume={player.Volume} mute={player.Mute} " +
-                                  $"state={player.State} outputDevice={player.OutputDevice ?? "(null)"}");
-        }
-        catch (Exception ex)
-        {
-            MediaLogService.Write($"播放器状态读取失败：{owner} {ex.GetType().Name}: {ex.Message}");
-        }
+        // 这里不能再同步读取 player.Volume/Mute/State/OutputDevice。
+        // 这些属性是 LibVLC 的同步 P/Invoke；视频输出或音频设备正在初始化时，
+        // 读取它们可能长时间不返回。音频设置必须只负责“设置”，状态由事件缓存负责。
+        MediaLogService.Write($"音频输出设置完成：{owner} module={module}");
         return applied;
     }
 

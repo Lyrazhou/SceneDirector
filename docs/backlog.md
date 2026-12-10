@@ -846,3 +846,107 @@ System.Windows.Markup.XamlParseException: 在“System.Windows.Markup.StaticReso
 - 安装到 `%LocalAppData%\Programs\SceneDirector`，`PrivilegesRequired=lowest`，创建开始菜单快捷方式和可选桌面快捷方式。
 - 输出 `SceneDirector-v261210A-Setup.exe`；覆盖安装只更新程序文件，不包含任何清理 `%AppData%\SceneDirector` 的指令，保留 Profile、设置、备份、截图、录屏和日志。
 - Windows CI 在 publish 后安装 Inno Setup、生成 SETUP 和 `SHA256SUMS.txt`，上传 `SceneDirector-win-x64` 与 `SceneDirector-Setup` 两个 artifact。
+
+## 2026-12-10 第二轮反馈（v261210A 安装包测试）
+
+### BUG-2026-12-10-04 视频推入后不显示、进度不动、播放按钮无效
+
+**状态：** 已在 v261210B 实施。
+
+**用户原话：**
+
+> （严重bug）视频播不出去了！现在推送MP4节目，屏幕上不显示，进度条也不动。点击“播放”按钮也无反应，也无声音，屏幕只显示底图+右下角切换指示标签，系统未卡死；
+
+**现象：**
+
+- 推入 MP4 节目后，PGM 仍显示保底图，右下角出现场景标题标签。
+- PGM 进度条不动；左侧节目条的暂停/播放按钮无效；没有声音。
+- 应用本身没有卡死，状态栏可能仍显示“已调度”或“视频播放中”。
+
+**初步诊断：**
+
+- v261210A 把 `ShowVideoScene()` 改成 `async`，并在创建 `VideoView` 之前执行：
+  `await Task.Run(() => { new MediaPlayer(...); ApplyAudioSettings(...); })`。
+- `ApplyAudioSettings()` 最终调用 `AudioOutputCatalog.Apply()`，其中 `SetAudioOutput`、`SetOutputDevice`、`player.Volume`、`player.State` 都是同步 LibVLC 调用；在音频设备异常、WASAPI 独占或驱动挂起时可能长时间不返回。
+- 因为这段代码现在在后台线程执行，UI 不会冻结，但 `ShowVideoScene()` 会停在 `await`，后面的 `new VideoView`、`VideoPlayerHost.Children.Add(view)` 和 `player.Play()` 永远不执行。于是 PGM 只剩底图；`_videoPlayers` 没有条目，进度条和播放按钮自然没有可操作对象。
+- 同一路径也解释了第 2 条“本地彩排没有预览画面”：彩排与正式导播台都走 `ShowVideoScene()`，不是彩排窗口的问题。
+- `ShowVideoScene()` 里还有多个静默 `return`（`_activeVisualScene` 检查、文件不存在、创建后节目已切换），失败时不一定写 `StatusText` 或 `media.log`，导致现场看不出卡在哪一步。
+
+**建议修复：**
+
+1. 视频播放器创建与视频画面显示解耦：先快速 `new MediaPlayer`，立即创建并加入 `VideoView`，再调用 `Play()`；不要在加入视图之前等待 `ApplyAudioSettings()`。
+2. 把音频输出设置放到独立的 fire-and-forget 后台任务，或放到 `Playing` 事件之后执行；音频设置即使阻塞，也不能阻止视频视图创建和 `Play()`。
+3. 给 `ApplyAudioSettings` 增加日志和异常隔离；不要在视频启动路径上读取可能阻塞的 `player.State/Volume`。
+4. 对 `ShowVideoScene()` 的每个 `return` 增加 `MediaLogService.Write`，并在状态栏显示明确原因；必要时加一个“视频播放器创建超时”提示。
+5. PVW 的 `StartPvwPreview()` 同样把 `ApplyAudioSettings()` 从播放器创建 `Task.Run` 中移出，避免 PVW 视频/音频预览也卡在音频设备初始化。
+
+**验收标准：**
+
+- 推入正常 MP4 后，PGM 立即出现视频视图并开始播放；进度条、暂停、停止、回起点、音量按钮均有效。
+- 本地彩排模式下，视频、图片、文字和网页预览正常；外部窗口仍只显示彩排占位。
+- 音频输出设备异常时，视频画面仍能显示；状态栏和 `media.log` 说明音频设置失败，不静默卡住。
+
+**v261210B 实施摘要：**
+
+- `ShowVideoScene()` 先创建 `MediaPlayer`，立即创建 `VideoView` 并加入 PGM，再后台 `Play()`；`ApplyAudioSettings()` 改为独立 fire-and-forget 任务。
+- PVW 预览采用相同顺序，先挂载视图再后台应用音频设置。
+- 视频请求、播放器创建、视图加入、Play 返回、播放失败和异常均写入 `media.log`；失败时保留当前节目信息并刷新 PGM。
+
+### BUG-2026-12-10-05 PVW 推入后 NEXT 区域不显示下一节目
+
+**状态：** 已在 v261210B 实施。
+
+**用户原话：**
+
+> PVW节目推上去之后（按右侧绿箭头），在PGM右侧并无法看见下一个即将播放的节目缩略图或文字信息
+
+**初步诊断：**
+
+- 绿箭头调用 `SetAsNext_OnClick()`，它依赖 `CurrentProgramScene()` 返回 `_activeVisualScene ?? _activeAudioScene`。
+- 如果第 1 条的视频没有真正启动，`ShowVideoScene()` 的失败路径会把 `_activeVisualScene = null`；此时绿箭头会提示“当前没有正在播放的节目”，NEXT 区域保持空状态。
+- 另外，`SetAsNext_OnClick()` 设置 `_manualNextScene` 后只调用 `UpdatePgmNextScenePanel()`；应同时刷新 `UpdatePgmPanel()`，并确保视频启动成功后 `_activeVisualScene` 与 `_videoPlayers` 都处于有效状态。
+- `UpdatePgmNextScenePanel()` 使用 `_activeVisualScene ?? _activeAudioScene`；如果当前 PGM 是视频但播放器条目缺失，NEXT 仍会显示为空。
+
+**建议修复：**
+
+1. 先修复 BUG-2026-12-10-04，让视频启动后 `_activeVisualScene` 和 `_videoPlayers` 保持有效。
+2. `SetAsNext_OnClick()` 成功后调用 `UpdatePgmPanel()`，确保 NEXT 区域、状态文字和缩略图一起刷新。
+3. 视频启动失败时不要立刻清空 `_activeVisualScene`，保留当前节目信息并显示失败原因；或在 NEXT 面板中显示“当前节目启动失败”。
+4. 增加日志：设定下一节目时记录 owner ID、next ID、`CurrentProgramScene()` 结果。
+
+**验收标准：**
+
+- 当前 PGM 为视频/图片/文字且 PVW 有节目时，按绿色箭头后，PGM 右侧立即显示下一节目的标题、类型、快捷键、简介和可用缩略图。
+- 当前 PGM 为外部窗口/应用窗口时，仍显示“不适用”空状态。
+- 视频启动失败时，NEXT 区域不会因当前节目被清空而消失，并给出明确提示。
+
+**v261210B 实施摘要：**
+
+- `SetAsNext_OnClick()` 成功后调用 `UpdatePgmPanel()`，NEXT 与 PGM 状态同步刷新。
+- 视频启动失败时不再把 `_activeVisualScene` 清空，保留当前节目并显示安全底图；NEXT 面板继续按当前节目解析下一节目。
+
+### FEAT-2026-12-10-06 左侧节目条使用不同色块背景
+
+**状态：** 已在 v261210B 实施。
+
+**用户原话：**
+
+> （新增功能）为提升左侧节目条中不同节目的区别，防止鼠标点错，请对每一个节目条用不同色块为背景显示。
+
+**建议方案：**
+
+- 为 `SceneDefinition` 增加仅运行时使用的 `CardBackground` / `CardAccent` 画刷属性（`[JsonIgnore]`），不写入 Profile。
+- 在 `RefreshSceneList()` 按节目索引分配一组低饱和度深色色块，保证文字对比度；同一节目在本次运行中保持稳定颜色。
+- XAML 节目卡默认 `Background="{Binding CardBackground}"`，保留现有选中（黄色）、在播（红色）、MISSING（红色）触发器覆盖。
+- 颜色与类型图标、文字颜色协调，不使用高饱和背景，避免影响状态灯和红色 MISSING 的辨识度。
+
+**验收标准：**
+
+- 左侧每条节目卡背景颜色不同，滚动和刷新后颜色稳定。
+- 选中、在播、MISSING 状态仍能清楚覆盖对应颜色。
+- 文字、音量条、按钮和缩略图可读性不受影响。
+
+**v261210B 实施摘要：**
+
+- `SceneDefinition.CardBackground` 为 `[JsonIgnore]` 运行时画刷；启动加载和每次刷新节目列表时按索引分配 10 色低饱和度色板。
+- 节目卡默认绑定 `CardBackground`；选中状态仅改变黄色边框，在播和 MISSING 仍覆盖红色背景。

@@ -6,9 +6,17 @@
 
 **天琴工作室（Lyra Studio）出品 / 海舟（Lyrazhou）制作**
 
-当前版本：`v261210A`
+当前版本：`v261210B`
 
 版本号规则：`v + YYMMDD + 当日版本序号`，当日序号使用 `A、B、C、D...` 递增。例如同一天的第二个构建版本为 `v261130B`。
+
+## v261210B 更新
+
+- 修复 MP4 推入后 PGM 只剩底图、进度条不动、播放按钮无效：`ShowVideoScene()` 不再在创建 `VideoView` 之前等待音频输出初始化；播放器创建完成后立即挂载视频视图并启动播放，`ApplyAudioSettings()` 改为独立后台任务，音频设备异常时也不会阻断视频画面。
+- PVW 视频/音频预览采用同样的解耦顺序，避免“本地彩排没有预览画面”和 PVW 载入卡住。
+- 视频启动失败时保留当前节目信息并刷新 PGM/NEXT 面板，不再因为 `_activeVisualScene` 被清空而误显示“暂无下一节目”；设定下一节目后同时刷新整个 PGM 面板。
+- 左侧节目卡按节目分配不同的低饱和度深色背景，选中状态只改变黄色边框，在播和 MISSING 仍使用红色状态覆盖，方便快速区分节目。
+- 视频创建、播放器创建、视图挂载、Play 返回、失败等节点写入 `%AppData%\SceneDirector\media.log`，下一版笔记本复测时可直接定位停在哪一步。
 
 ## v261210A 更新
 
@@ -130,7 +138,7 @@ dotnet publish -c Release -r win-x64 --self-contained true -o artifacts/SceneDir
 ```
 
 `ISCC.exe` 会读取 `installer/SceneDirector.iss`，把发布目录打包到
-`artifacts/SceneDirector-Setup/SceneDirector-v261210A-Setup.exe`。安装包为自包含版本，
+`artifacts/SceneDirector-Setup/SceneDirector-v261210B-Setup.exe`。安装包为自包含版本，
 目标机器无需预装 .NET 8 Desktop Runtime；覆盖安装不会删除 `%AppData%\SceneDirector` 用户数据。
 
 也可以推送到 GitHub，由 Actions 在 Windows Runner 上自动生成 `SceneDirector-win-x64` 构建产物。
