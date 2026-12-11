@@ -88,6 +88,7 @@ public partial class MainWindow : Window
     private string? _manualNextSceneOwnerId;
     private TimeSpan? _pvwDuration;
     private CancellationTokenSource? _thumbnailLoadCts;
+    private bool _webViewNewWindowHooked;
 
     private static readonly Brush LabelBrush = FrozenBrush(0x7E, 0x93, 0xA8);
     private static readonly Brush ValueBrush = FrozenBrush(0xDC, 0xE8, 0xF3);
@@ -2665,6 +2666,7 @@ public partial class MainWindow : Window
                          current.SourceKind is not SceneSourceKind.ExternalWindow and not SceneSourceKind.Application &&
                          next is not null;
 
+        PgmNextInfoPanel.Visibility = applicable ? Visibility.Visible : Visibility.Collapsed;
         PgmNextSceneEmpty.Visibility = applicable ? Visibility.Collapsed : Visibility.Visible;
         PgmNextSceneTitle.Visibility = applicable ? Visibility.Visible : Visibility.Collapsed;
         PgmNextSceneMeta.Visibility = applicable ? Visibility.Visible : Visibility.Collapsed;
@@ -3385,6 +3387,14 @@ public partial class MainWindow : Window
             var pendingStart = TakePendingStartPosition(scene);
             // 缩略图解码可能正在占用 VLC 资源；正式推入前先取消，避免同时创建多个播放器。
             _thumbnailService.CancelPendingCaptures();
+            var path = Path.GetFullPath(scene.Source);
+            if (!File.Exists(path))
+            {
+                StatusText.Text = $"找不到视频文件：{path}";
+                UpdatePgmPanel();
+                return;
+            }
+
             VideoPlayback playback;
             if (_videoPlayers.TryGetValue(scene.Id, out var cachedPlayer))
             {
@@ -3392,14 +3402,6 @@ public partial class MainWindow : Window
             }
             else
             {
-                var path = Path.GetFullPath(scene.Source);
-                if (!File.Exists(path))
-                {
-                    StatusText.Text = $"找不到视频文件：{path}";
-                    UpdatePgmPanel();
-                    return;
-                }
-
                 var settings = _appSettings;
                 MediaLogService.Write($"视频播放器创建开始：{path}");
                 var player = await Task.Run(() => new MediaPlayer(_libVlc));
@@ -3466,8 +3468,21 @@ public partial class MainWindow : Window
                 try
                 {
                     playerToPlay.Volume = volume;
-                    if (playerToPlay.IsPlaying) return true;
-                    if (!playerToPlay.Play()) return false;
+                    if (playerToPlay.IsPlaying)
+                    {
+                        if (resume >= 0) playerToPlay.Time = resume;
+                        return true;
+                    }
+                    // Play() 不会自动知道要播放哪个文件。旧版在这里调用
+                    // player.Play(new Media(...))，v261210A 异步化时漏掉了媒体对象，
+                    // 导致 PGM 没有画面、进度条不动。缓存播放器重播同样需要重新绑定。
+                    var media = new Media(_libVlc, path, FromType.FromPath);
+                    MediaLogService.Write($"视频媒体绑定：{path}");
+                    if (!playerToPlay.Play(media))
+                    {
+                        media.Dispose();
+                        return false;
+                    }
                     if (resume >= 0) playerToPlay.Time = resume;
                     return true;
                 }
@@ -3733,10 +3748,34 @@ public partial class MainWindow : Window
         try
         {
             await WebSurface.EnsureCoreWebView2Async();
+            var core = WebSurface.CoreWebView2;
+            if (core is null)
+            {
+                StatusText.Text = "网页控件尚未初始化完成，请稍后重试。";
+                return;
+            }
+            if (!_webViewNewWindowHooked)
+            {
+                _webViewNewWindowHooked = true;
+                core.NewWindowRequested += (_, e) =>
+                {
+                    e.Handled = true;
+                    if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var target) &&
+                        target.Scheme is "http" or "https")
+                    {
+                        MediaLogService.Write($"网页新窗口已接管：{target}");
+                        core.Navigate(target.ToString());
+                    }
+                    else
+                    {
+                        MediaLogService.Write($"网页新窗口已忽略：{e.Uri}");
+                    }
+                };
+            }
             if (visualSequence != _visualSequence || _isBlackout) return;
             WebSurface.Visibility = Visibility.Visible;
             SafeBackgroundText.Visibility = Visibility.Collapsed;
-            WebSurface.CoreWebView2.Navigate(uri.ToString());
+            core.Navigate(uri.ToString());
             StatusText.Text = $"加载网页：{uri}";
         }
         catch (Exception ex)

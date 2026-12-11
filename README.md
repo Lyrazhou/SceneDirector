@@ -6,9 +6,16 @@
 
 **天琴工作室（Lyra Studio）出品 / 海舟（Lyrazhou）制作**
 
-当前版本：`v261210B`
+当前版本：`v261210C`
 
 版本号规则：`v + YYMMDD + 当日版本序号`，当日序号使用 `A、B、C、D...` 递增。例如同一天的第二个构建版本为 `v261130B`。
+
+## v261210C 更新
+
+- 修复 PGM 视频推入后仍无画面、进度条不动：`ShowVideoScene()` 在播放前重新构造 `new Media(_libVlc, path, FromType.FromPath)` 并调用 `Play(media)`，缓存播放器重播也会重新绑定媒体。v261210B 的音频解耦和视图先挂载逻辑保留。
+- PGM 进度条、时间和暂停/停止/回起点/逐帧按钮移到画面右侧的半透明竖向控制栏，顶部只保留标题与状态，给画面留出更多垂直空间。
+- NEXT 改为画面优先：缩略图/图文预览占左侧主要面积，标题、类型、快捷键、简介和手动/自动状态移到右侧信息栏；无下一节目时隐藏信息栏并居中显示空状态。
+- WebView2 接管 `NewWindowRequested`：网页中的 `target=_blank` 或 `window.open` 会导航到当前 PGM 网页画面，不再另开外部标签/窗口；非 http/https 地址只写日志。
 
 ## v261210B 更新
 
@@ -138,7 +145,7 @@ dotnet publish -c Release -r win-x64 --self-contained true -o artifacts/SceneDir
 ```
 
 `ISCC.exe` 会读取 `installer/SceneDirector.iss`，把发布目录打包到
-`artifacts/SceneDirector-Setup/SceneDirector-v261210B-Setup.exe`。安装包为自包含版本，
+`artifacts/SceneDirector-Setup/SceneDirector-v261210C-Setup.exe`。安装包为自包含版本，
 目标机器无需预装 .NET 8 Desktop Runtime；覆盖安装不会删除 `%AppData%\SceneDirector` 用户数据。
 
 也可以推送到 GitHub，由 Actions 在 Windows Runner 上自动生成 `SceneDirector-win-x64` 构建产物。

@@ -140,6 +140,26 @@ SceneDirector 是单机 Windows 场景导播台。管理员和使用者是同一
 - 该缺陷与 v261207B 修复的缩略图线程阻塞无关；v261207B 的线程修复继续保留。
 - 导播台功能与界面不变。
 
+## v261210C PGM 视频、布局与网页新窗口
+
+### PGM 视频媒体绑定
+
+- 根因：v261210A 异步化 `ShowVideoScene()` 时漏掉了媒体对象，当前代码只调用 `player.Play()`；LibVLC 没有可播放的 `Media`，因此 PGM 没有画面、进度条不动、播放按钮无效，而 PVW 使用 `player.Play(new Media(...))` 所以正常。
+- 修复：`ShowVideoScene()` 在播放前统一构造 `new Media(_libVlc, path, FromType.FromPath)` 并调用 `Play(media)`；缓存播放器重播时同样重新绑定媒体，避免旧媒体或已停止状态导致无声无画。
+- 媒体播放失败时释放临时 `Media`，写 `media.log`，并在状态栏提示；保留 v261210B 的“先挂载 VideoView、后台应用音频设置”顺序。
+
+### PGM/NEXT 布局
+
+- PGM 顶部只保留标题、ON AIR/彩排徽标和状态；进度条、时间、暂停/停止/回起点/逐帧按钮移到画面右侧的半透明竖向控制栏。
+- PGM 主体列宽调整为 `1.25* : 48 : 1.05*`，减少箭头占用并保持画面优先；场景标题标签移到左下角，避免被右侧控制栏遮挡。
+- NEXT 改为画面优先：左侧为缩略图/图文预览，右侧 168px 信息栏显示标题、类型、快捷键、简介和手动/自动状态；无下一节目时隐藏信息栏并居中显示空状态。
+
+### 网页新窗口
+
+- 首次 `EnsureCoreWebView2Async()` 后订阅 `CoreWebView2.NewWindowRequested`。
+- 事件处理设置 `e.Handled = true`，把 http/https 新地址导航到当前 `WebSurface`，让 `target=_blank` 和 `window.open` 留在 PGM 主画面。
+- 空地址和非 http/https 地址只写 `media.log`，不打开外部浏览器窗口。
+
 ## v261210B 视频显示、NEXT 刷新与彩色节目卡
 
 ### 视频/PVW 创建顺序解耦

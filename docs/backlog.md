@@ -950,3 +950,91 @@ System.Windows.Markup.XamlParseException: 在“System.Windows.Markup.StaticReso
 
 - `SceneDefinition.CardBackground` 为 `[JsonIgnore]` 运行时画刷；启动加载和每次刷新节目列表时按索引分配 10 色低饱和度色板。
 - 节目卡默认绑定 `CardBackground`；选中状态仅改变黄色边框，在播和 MISSING 仍覆盖红色背景。
+
+## 2026-12-11 第三轮反馈（v261210B 测试）
+
+### BUG-2026-12-11-01 视频仍无法播放，PVW 可播放但推入 PGM 无反应
+
+**状态：** 已在 v261210C 实施。
+
+**用户原话：**
+
+> 目前视频仍旧无法播放，在PVW中可以播放，但推不进主画面，点了没反应，进度条也不动。
+
+**根因（已定位）：**
+
+- v261210A 将 `ShowVideoScene()` 从同步改为异步时，只保留了 `player.Play()`，漏掉了原来的媒体参数：旧代码是 `player.Play(new Media(_libVlc, path, FromType.FromPath))`，当前代码在创建 `MediaPlayer` 后没有给播放器设置任何 `Media`。
+- `MediaPlayer.Play()` 没有媒体时不会启动解码，所以 PGM 没有画面、进度条不动、播放按钮无效；因为根本没有进入播放状态，也没有声音。
+- PVW 的 `StartPvwPreview()` 仍使用 `player.Play(new Media(...))`，所以 PVW 可以播放。推入 PGM 后走的是缺少媒体对象的 `ShowVideoScene()`，因此表现为“PVW 能看，推不进去”。
+- 这不是音频输出阻塞问题；v261210B 的解耦修复可以保留，但还需要把 `path` 对应的 `Media` 正确交给 PGM 播放器。
+
+**建议修复：**
+
+1. 在 `ShowVideoScene()` 创建 `VideoPlayback` 后，用 `new Media(_libVlc, path, FromType.FromPath)` 设置 PGM 播放器并调用 `Play(media)`；或显式 `player.Media = media` 后再 `Play()`。
+2. 对缓存播放器重播也要重新绑定媒体，避免 `Media` 已被释放或播放器处于 `Stopped` 状态。
+3. `Play()` 返回 `false`、`EncounteredError`、媒体为空时写 `media.log` 并在状态栏明确提示，不再静默保留“已调度”。
+4. 为 PGM 视频增加 `Media`/`MediaPlayer` 状态日志，复测时能区分“未绑定媒体”和“解码失败”。
+
+**验收标准：**
+
+- PVW 视频播放正常后，按红色推入按钮或 `Ctrl+Enter`，PGM 立即显示视频并开始播放。
+- PGM 进度条、暂停/继续、停止、回起点、逐帧、音量控制全部有效。
+- PVW 定格位置能续播到 PGM；缓存视频再次推入能从正确位置播放。
+- 若媒体无法解码，状态栏和 `media.log` 说明失败原因，不出现“点了没反应”。
+
+**v261210C 实施摘要：**
+
+- `ShowVideoScene()` 统一在播放前构造 `new Media(_libVlc, path, FromType.FromPath)`，并调用 `Play(media)`；缓存播放器重播也会重新绑定媒体。
+- 保留 v261210B 的“先挂载 VideoView、后台应用音频设置”顺序；媒体为空或播放失败时释放 `Media` 并写日志。
+
+### FEAT-2026-12-11-02 PGM/NEXT 布局调整，扩大画面
+
+**状态：** 已在 v261210C 实施。
+
+**用户原话：**
+
+> 修改PGM区域布局，把PGM的进度条放在画面的右侧，这样可以进一步扩大播放画面的尺寸。“下一条节目”的画面和信息也类似处理
+
+**建议方案：**
+
+- PGM 顶部标题栏只保留“PGM · 正式输出”、ON AIR/彩排徽标和节目标题；把进度条、时间文字和暂停/停止/回起点/逐帧按钮从顶部移到画面右侧的窄控制栏。
+- PGM 画面区域使用更大的宽高比容器，控制栏固定在画面右侧；窗口变窄时控制栏保持最小宽度，避免挤压 16:9 画面。
+- NEXT 区域改为“画面优先”：缩略图/图文预览占据主要面积，标题、类型、快捷键、简介和“手动设定/自动待播”状态放到画面右侧或下方信息栏，减少顶部文字对画面的占用。
+- 保持现有 16:9/4:3/9:16/1:1 比例逻辑，控制栏不参与画面比例计算；窗口缩放时优先保证画面尺寸。
+
+**验收标准：**
+
+- PGM 进度条和媒体控制按钮位于画面右侧，画面高度明显增加。
+- NEXT 预览画面明显增大，标题和简介仍完整可读。
+- 窗口缩放、演播模式、彩排模式下布局不重叠、不裁切。
+
+**v261210C 实施摘要：**
+
+- PGM 顶部只保留标题、ON AIR/彩排徽标和状态；进度条、时间、暂停/停止/回起点/逐帧按钮移到画面右侧的半透明竖向控制栏，画面主体获得更多垂直空间。
+- NEXT 改为画面优先：缩略图/图文预览占据左侧主要面积，标题、类型、快捷键、简介和手动/自动状态放到右侧 168px 信息栏；无下一节目时隐藏信息栏并居中显示空状态。
+
+### BUG-2026-12-11-03 网页内新标签/新窗口无法留在主画面
+
+**状态：** 已在 v261210C 实施。
+
+**用户原话：**
+
+> 对于网页浏览器，如果点击链接后另开标签或窗口，则无法投在当前主页面上
+
+**建议方案：**
+
+- 在 `WebSurface.EnsureCoreWebView2Async()` 完成后订阅 `CoreWebView2.NewWindowRequested`。
+- 事件处理中设置 `e.Handled = true`，然后让当前 `WebSurface.CoreWebView2.Navigate(e.Uri)`，把 `target=_blank` 或 `window.open` 的链接留在 PGM 的同一个 WebView2 画面中。
+- 对 `e.Uri` 为空的情况记录日志并忽略；对 `mailto:`、外部协议等非 http/https 地址不接管，避免把浏览器导航成错误页。
+- 如果站点必须依赖弹窗上下文（如登录），后续可增加“允许弹窗但捕获并导航”或“打开到独立窗口”的配置，但默认保持主画面。
+
+**验收标准：**
+
+- 在 PGM 网页中点击 `target=_blank` 链接，当前画面直接导航到新地址，不再弹出外部浏览器窗口。
+- 普通同页链接、后退/前进、页面内滚动不受影响。
+- 非 http/https 链接不会破坏当前页面，日志有记录。
+
+**v261210C 实施摘要：**
+
+- 首次 `EnsureCoreWebView2Async()` 后订阅 `NewWindowRequested`，设置 `e.Handled = true` 并把 http/https 新地址导航到当前 `WebSurface`。
+- 空地址和非 http/https 地址只写 `media.log`，不打开外部浏览器窗口。
