@@ -6,9 +6,17 @@
 
 **天琴工作室（Lyra Studio）出品 / 海舟（Lyrazhou）制作**
 
-当前版本：`v261210C`
+当前版本：`v261210D`
 
 版本号规则：`v + YYMMDD + 当日版本序号`，当日序号使用 `A、B、C、D...` 递增。例如同一天的第二个构建版本为 `v261130B`。
+
+## v261210D 更新
+
+- 修复 PGM 画面随节目切换/编辑操作越来越小：顶部标题与状态栏固定为 72px，状态详细文本限制为两行，完整节目信息放在悬停 60 秒的 ToolTip 中。`RefreshPgmInfo()` 不再通过多行状态撑高 Auto 行，画面始终使用剩余高度。
+- 修复 MP3 播放中编辑 MP4 后无声、之后全应用无声：PVW 视频预览改为 `:no-audio`，所有预览播放器默认静音；编辑/保存 PVW 素材不再创建可听音频 owner，也不再重设现有播放器的音频输出。
+- 音频输出模块/设备改为按新素材配置，不再调用 `SetAudioOutput`/`SetOutputDevice` 热切换正在播放的播放器；设置保存后于下一次媒体播放生效。PVW 音频默认静音，点击 ▶ 显式预听；PGM 正在输出音频/视频时，PVW 预听保持静音，避免抢占音频设备。
+- 音频、视频、PVW 和测试音的释放统一先设置 `Volume=0`/`Mute=true`，再在独立后台线程执行 `Stop/Dispose`。PGM 音频切换前短暂等待旧播放器静音（最多 350ms），不再边播放旧音频边启动新音频；`media.log` 记录静音、释放和音频 owner。
+- PVW 定位会重新静音并定格，音频预听暂停/定位不再继续输出。完整 SETUP 和便携版保留用户 Profile、设置、截图和日志。
 
 ## v261210C 更新
 
@@ -145,7 +153,7 @@ dotnet publish -c Release -r win-x64 --self-contained true -o artifacts/SceneDir
 ```
 
 `ISCC.exe` 会读取 `installer/SceneDirector.iss`，把发布目录打包到
-`artifacts/SceneDirector-Setup/SceneDirector-v261210C-Setup.exe`。安装包为自包含版本，
+`artifacts/SceneDirector-Setup/SceneDirector-v261210D-Setup.exe`。安装包为自包含版本，
 目标机器无需预装 .NET 8 Desktop Runtime；覆盖安装不会删除 `%AppData%\SceneDirector` 用户数据。
 
 也可以推送到 GitHub，由 Actions 在 Windows Runner 上自动生成 `SceneDirector-win-x64` 构建产物。

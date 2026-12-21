@@ -35,6 +35,7 @@ public sealed class AudioPlaybackService : IDisposable
     private long _pendingSeekMs = -1;
     private double _volume = 1.0;
     private bool _disposed;
+    private Task _previousRelease = Task.CompletedTask;
 
     public AudioPlaybackService(LibVLC libVlc, Func<AppSettings> settingsProvider)
     {
@@ -145,26 +146,15 @@ public sealed class AudioPlaybackService : IDisposable
 
     public void ApplySettings(AppSettings settings)
     {
-        var player = Volatile.Read(ref _player);
-        if (player is null || _disposed) return;
-        var generation = Volatile.Read(ref _generation);
-        EnqueueCommand(() =>
-        {
-            if (generation != Volatile.Read(ref _generation)) return;
-            try
-            {
-                AudioOutputCatalog.Apply(player, settings, "PGM音频");
-            }
-            catch (Exception ex)
-            {
-                MediaLogService.Write($"音频输出更新失败：{ex.GetType().Name}: {ex.Message}");
-            }
-        });
+        // 当前素材已经在播放，不能靠 SetOutputDevice 热切换来抢总线。
+        // 新设置只影响下一首音频或下一次视频绑定。
+        MediaLogService.Write($"音频输出设置已更新，等待下一次媒体绑定：{AudioOutputCatalog.Describe(settings)}");
     }
 
     private void PlayCore(int generation, string sceneId, string path, double volume)
     {
         if (generation != Volatile.Read(ref _generation)) return;
+        WaitForPreviousSilence();
         MediaPlayer? player = null;
         var attached = false;
         var state = _state;
@@ -198,10 +188,11 @@ public sealed class AudioPlaybackService : IDisposable
                 RaiseSnapshotChanged();
             };
 
-            AudioOutputCatalog.Apply(player, _settingsProvider(), "PGM音频");
+            using var media = new Media(_libVlc, path, FromType.FromPath);
+            AudioOutputCatalog.ConfigureMedia(media, _settingsProvider(), $"PGM音频 · {sceneId}");
             if (generation != Volatile.Read(ref _generation))
             {
-                QueueCleanup(player);
+                _ = MediaPlayerRelease.Release(player, $"过期音频 · {sceneId}");
                 return;
             }
 
@@ -210,14 +201,14 @@ public sealed class AudioPlaybackService : IDisposable
             // Play 返回后又会把已经过期的播放器重新挂上。
             Volatile.Write(ref _player, player);
             attached = true;
-            if (!player.Play(new Media(_libVlc, path, FromType.FromPath)))
+            if (!player.Play(media))
                 throw new InvalidOperationException("音频无法开始播放");
 
             if (generation != Volatile.Read(ref _generation))
             {
                 // Stop() 可能已经摘走并排队清理；只有仍由本代次持有时才补一次清理。
                 if (ReferenceEquals(Interlocked.CompareExchange(ref _player, null, player), player))
-                    QueueCleanup(player);
+                    _ = MediaPlayerRelease.Release(player, $"过期音频 · {sceneId}");
                 return;
             }
             Volatile.Write(ref _isLoading, 0);
@@ -231,7 +222,7 @@ public sealed class AudioPlaybackService : IDisposable
             if (player is not null)
             {
                 var owned = ReferenceEquals(Interlocked.CompareExchange(ref _player, null, player), player);
-                if (owned || !attached) QueueCleanup(player);
+                if (owned || !attached) _ = MediaPlayerRelease.Release(player, $"异常音频 · {sceneId}");
             }
             if (generation != Volatile.Read(ref _generation)) return;
             Volatile.Write(ref _isLoading, 0);
@@ -263,37 +254,19 @@ public sealed class AudioPlaybackService : IDisposable
     private void DetachCurrentPlayer()
     {
         var player = Interlocked.Exchange(ref _player, null);
-        if (player is not null) QueueCleanup(player);
+        if (player is not null)
+            Volatile.Write(ref _previousRelease, MediaPlayerRelease.Release(player, "PGM音频旧播放器"));
     }
 
-    private static void QueueCleanup(MediaPlayer player)
+    private void WaitForPreviousSilence()
     {
-        // 每个旧播放器独立释放：LibVLC 3.x 的 Stop 可能长时间不返回，
-        // 不能让它堵住后续 STOP 或下一次播放的清理。
-        var thread = new Thread(() => DisposePlayer(player))
+        var release = Volatile.Read(ref _previousRelease);
+        if (release.IsCompleted) return;
+        MediaLogService.Write("音频切换：等待旧播放器静音");
+        if (!release.Wait(TimeSpan.FromMilliseconds(350)))
         {
-            IsBackground = true,
-            Name = "SceneDirector audio cleanup"
-        };
-        thread.Start();
-    }
-
-    private static void DisposePlayer(MediaPlayer player)
-    {
-        try
-        {
-            MediaLogService.Write("音频释放开始");
-            player.Stop();
-        }
-        catch (Exception ex)
-        {
-            MediaLogService.Write($"音频 Stop 异常：{ex.GetType().Name}: {ex.Message}");
-        }
-        finally
-        {
-            try { player.Dispose(); }
-            catch (Exception ex) { MediaLogService.Write($"音频 Dispose 异常：{ex.GetType().Name}: {ex.Message}"); }
-            MediaLogService.Write("音频释放完成");
+            // 不能为了等待静音把 UI 或命令线程永久堵死；旧播放器在独立线程退出。
+            MediaLogService.Write("音频切换：旧播放器静音等待超时，继续启动新播放器；旧播放器独立释放");
         }
     }
 
@@ -331,7 +304,7 @@ public sealed class AudioPlaybackService : IDisposable
         Volatile.Write(ref _isLoading, 0);
         _state = new MediaPlayerStateCache();
         var player = Interlocked.Exchange(ref _player, null);
-        if (player is not null) QueueCleanup(player);
+        if (player is not null) _ = MediaPlayerRelease.Release(player, "PGM音频退出");
         try { _commands.CompleteAdding(); } catch { }
     }
 }

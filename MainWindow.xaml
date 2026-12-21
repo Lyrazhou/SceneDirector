@@ -227,7 +227,7 @@
                 <Border x:Name="PgmPanel" Grid.Row="0" Style="{StaticResource ConsolePanel}" Background="{StaticResource PgmPanelBrush}" BorderBrush="{StaticResource PgmBorderBrush}" ClipToBounds="True">
                     <Grid>
                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                        <Grid Grid.Row="0" Margin="0,0,0,8">
+                        <Grid Grid.Row="0" Height="72" Margin="0,0,0,8" ClipToBounds="True">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Ellipse Width="9" Height="9" Fill="#FF453A" Margin="0,0,7,0"/>
@@ -239,12 +239,13 @@
                                     <TextBlock Text="彩排" FontSize="9" FontWeight="Bold" Foreground="#8CF5C5"/>
                                 </Border>
                             </StackPanel>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center" MaxWidth="360" HorizontalAlignment="Right">
-                                <TextBlock x:Name="PgmTitleText" FontSize="10.5" Foreground="#B8C8D8" TextTrimming="CharacterEllipsis" HorizontalAlignment="Right"/>
-                                <StackPanel x:Name="PgmStatusPanel" Margin="0,2,0,0">
-                                    <TextBlock x:Name="PgmStatusTitle" Text="暂无正式输出" Style="{StaticResource InfoTitle}" FontSize="12" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock x:Name="PgmStatusMeta" Style="{StaticResource InfoBody}" Foreground="#9FB3C8" FontSize="9.5" LineHeight="13" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock x:Name="PgmStatusDetail" Style="{StaticResource InfoBody}" Foreground="#D6E4F0" FontSize="9.5" LineHeight="13" TextTrimming="CharacterEllipsis"/>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" MaxWidth="420" HorizontalAlignment="Right">
+                                <TextBlock x:Name="PgmTitleText" FontSize="10.5" Foreground="#B8C8D8" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" HorizontalAlignment="Right" Margin="12,0,0,0"/>
+                                <StackPanel x:Name="PgmStatusPanel" Margin="0,2,0,0" Height="53" ClipToBounds="True"
+                                            ToolTip="悬停查看 PGM 完整节目信息" ToolTipService.ShowDuration="60000">
+                                    <TextBlock x:Name="PgmStatusTitle" Text="暂无正式输出" Style="{StaticResource InfoTitle}" FontSize="12" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock x:Name="PgmStatusMeta" Style="{StaticResource InfoBody}" Foreground="#9FB3C8" FontSize="9.5" LineHeight="13" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock x:Name="PgmStatusDetail" Style="{StaticResource InfoBody}" Foreground="#D6E4F0" FontSize="9.5" LineHeight="13" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" MaxHeight="26"/>
                                 </StackPanel>
                             </StackPanel>
                         </Grid>
@@ -419,7 +420,7 @@
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock Text="音量" Foreground="#8FA3B8" FontSize="10.5" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                        <Slider x:Name="PvwVolumeSlider" Width="90" Minimum="0" Maximum="1" ValueChanged="PvwVolume_OnValueChanged" VerticalAlignment="Center" Margin="0,0,7,0" ToolTip="预调该节目音量，推入后生效"/>
+                                        <Slider x:Name="PvwVolumeSlider" Width="90" Minimum="0" Maximum="1" ValueChanged="PvwVolume_OnValueChanged" VerticalAlignment="Center" Margin="0,0,7,0" ToolTip="预调节目音量；PVW 视频默认静音，音频按 ▶ 才预听，推入后生效"/>
                                         <Button x:Name="PvwPauseButton" Content="⏸" Click="PvwPause_OnClick" Style="{StaticResource IconButton}" ToolTip="暂停/继续 PVW 预览"/>
                                         <Button Content="■" Click="PvwStop_OnClick" Style="{StaticResource IconButton}" ToolTip="停止 PVW 媒体"/>
                                         <Button Content="⏮" Click="PvwRewind_OnClick" Style="{StaticResource IconButton}" ToolTip="回到起点"/>

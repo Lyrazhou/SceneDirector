@@ -238,6 +238,7 @@ SceneDirector 是单机 Windows 场景导播台。管理员和使用者是同一
 
 - `AppSettings` 新增 `AudioOutputModule` / `AudioOutputDevice` / `AudioOutputDeviceName`；`SceneStore.NormalizeSettings` 保留并规范化旧配置。
 - 演示设置新增“音频输出”页，枚举 `mmdevice`、`directsound`、`waveout` 及设备；提供测试音，使用 `_testAudioPlayer` 和临时 WAV 验证所选链路。
-- 所有 PGM/PVW/测试播放器在 `Play()` 前调用 `AudioOutputCatalog.Apply()`；首选模块失败自动回退 `directsound`，并在状态栏显示当前输出。
+- v261210D 起，PGM/PVW/测试播放器在 `Play()` 前通过 `AudioOutputCatalog.ConfigureMedia()` 把 `:aout` / `:audio-device` 配置到新 `Media` 上，不再调用 `SetAudioOutput` / `SetOutputDevice` 热切换正在播放的播放器。音频输出设置从下一次媒体绑定生效，避免 PVW 或测试音抢占 PGM 音频设备。
+- PVW 视频使用 `:no-audio`；所有 PVW 播放器默认 `Volume=0/Mute=true`，音频节目显式点击 ▶ 才预听。PGM 正在输出音频/视频时拒绝 PVW 预听；播放器释放先静音，再在独立后台线程 `Stop/Dispose`。
 - 主 LibVLC 去掉 `--quiet`，订阅 `LibVLC.Log`；警告/错误、模块、设备、音量、Mute、State、OutputDevice 写入 `%AppData%\SceneDirector\media.log`。
 - PowerPoint 以 WASAPI 独占模式占用设备时，用户态无法可靠绕过；提供换模块/换设备、测试音和错误提示，不默认抢占 PPT 会话。

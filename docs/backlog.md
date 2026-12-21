@@ -1038,3 +1038,82 @@ System.Windows.Markup.XamlParseException: 在“System.Windows.Markup.StaticReso
 
 - 首次 `EnsureCoreWebView2Async()` 后订阅 `NewWindowRequested`，设置 `e.Handled = true` 并把 http/https 新地址导航到当前 `WebSurface`。
 - 空地址和非 http/https 地址只写 `media.log`，不打开外部浏览器窗口。
+
+## 2026-12-14 第四轮反馈（v261210C 测试）
+
+### BUG-2026-12-14-01 PGM 节目画面随着操作越来越小
+
+**状态：** 已实施（v261210D），待 Windows 实机验收。
+
+**用户原话：**
+
+> 随着操作（不知具体哪些操作）几次之后，PGM区域的节目画面尺寸会越来越小。（见附图）
+
+**现象（附图）：**
+
+- PGM 面板内视频预览只剩约 190×107 像素，居中偏左；右侧 NEXT 区域和 PGM 空白面积很大。
+- PGM 顶部右侧状态区显示多行“画面/视频/来源/音量/画面/描述”等信息，顶部 Auto 行明显变高。
+- 操作次数增加后，状态行、进度行、下一场景行或叠加文字行可能继续增加，PGM 画面随之被压缩。
+
+**初步诊断：**
+
+- `MainWindow.xaml` 的 PGM 标题栏使用 `Grid.Row="0"` 且行高为 `Auto`；右侧 `PgmStatusPanel` 的 `PgmStatusDetail` 由 `RefreshPgmInfo()` 用多个 `LineBreak` 追加多行。
+- `RefreshPgmInfo()` 会按当前节目追加来源、进度、音量、画面比例、描述、下一场景、叠加文字、音频等行；节目信息越完整、操作越多，`PgmStatusDetail` 越高，标题栏 Auto 行越高，`Grid.Row="1"` 的画面行越矮。
+- `AspectRatioDecorator` 会按可用高度计算 16:9 宽度，因此画面高度被压缩后，宽度也等比缩小；这不是视频文件或比例设置本身的问题。
+- 当前 PGM 标题栏没有固定高度、最大行数或滚动/折叠策略，属于布局自适应缺陷。
+
+**建议修复：**
+
+1. 将 PGM 顶部状态限制为固定 2–3 行摘要，`PgmStatusDetail` 设置 `MaxHeight`/`LineHeight`/`TextTrimming`，完整信息放到 ToolTip 或右侧信息面板。
+2. 或者把 PGM 状态从顶部 Auto 行移到画面右侧的信息栏，顶部只保留单行标题和 ON AIR/彩排徽标，确保画面行始终占据剩余高度。
+3. 对 PGM 标题栏设置 `MinHeight/MaxHeight` 或固定高度，禁止节目描述、下一场景等动态文本撑高标题栏。
+4. 在 `RefreshPgmInfo()` 中限制追加行数，优先保留状态、进度、音频、下一场景，描述和来源可缩写或省略。
+5. 验收时反复编辑/切换/设定下一节目/叠加文字，观察 PGM 画面尺寸不再随操作变小；窗口缩放后仍保持 16:9。
+
+**验收标准：**
+
+- 连续进行 10 次以上节目切换、编辑、设定下一节目和叠加文字操作，PGM 画面尺寸保持稳定。
+- PGM 顶部不再因为状态文字增加而挤压画面；完整信息仍可通过 ToolTip 或右侧面板查看。
+- 窗口最小尺寸、演播模式和本机彩排模式下均不出现画面缩小或布局重叠。
+
+### BUG-2026-12-14-02 MP3 播放时编辑 MP4 导致全局无声、卡顿
+
+**状态：** 已实施（v261210D），待 Windows 实机验收。
+
+**用户原话：**
+
+> 在播放MP3音乐的过程中，如果编辑一个新的MP4节目，点击回车之后，正在播放的MP3不再发声音（进度条仍旧在走），甚至从此整个APP都不再发声，除非退出重新进入。在播放MP3期间，也经常会发声声音卡顿等问题，感觉似乎后台有多个播放进程在抢用BUS，这个问题一直很困扰
+
+**初步诊断：**
+
+- `AudioPlaybackService.Play()` 在开始新音频前调用 `DetachCurrentPlayer()`，把旧播放器交给独立清理线程执行 `Stop/Dispose`；新播放器立即在命令线程创建并 `Play`。旧播放器可能仍在输出音频，形成多个播放器同时占用音频设备，导致卡顿、重音或设备被重置。
+- PVW 预览会创建独立的 `MediaPlayer`，`StartPvwPreview()` 以 `scene.Volume` 设置 PVW 播放器音量并应用音频输出设置；编辑/保存 PVW 中的新 MP4 后，`PreviewScene(updated)` 会重启 PVW 预览，可能在 MP3 播放期间新建一个带音频输出的播放器。
+- `ApplyAudioSettingsToExistingPlayers()` 会遍历所有 PGM 视频播放器，并对当前 PVW 预览播放器再次调用 `AudioOutputCatalog.Apply()`；`Apply()` 内的 `SetAudioOutput`/`SetOutputDevice` 可能重新初始化或切换共享音频设备，导致正在播放的 MP3 被静音，甚至后续播放器全部无声。
+- 音频播放器和 PVW/PGM 视频播放器没有统一的“单一音频输出 owner”；预览播放器、续播视频、旧音频清理线程可能同时持有音频输出。
+- 需要区分“预览视频默认静音/无音频输出”和“正式 PGM 视频音频输出”，避免 PVW 预览抢 BUS。
+
+**建议修复：**
+
+1. PVW 预览默认使用无音频模式（例如 `Media.AddOption(":no-audio")` 或预览播放器 `Mute=true`/音量 0），只有用户明确预听时才启用音频；编辑 MP4 不再影响正在播放的 MP3。
+2. 不要对 PVW 预览播放器和非当前 PGM 视频播放器重复执行 `SetAudioOutput/SetOutputDevice`；音频输出设置只应用到当前正式音频播放器和当前 PGM 视频。
+3. 音频切换时先静音/停止旧播放器，再启动新播放器；把“旧播放器清理”串行化，避免多个音频播放器同时输出。可在旧播放器清理前先设置 `Volume=0`/`Mute=true`，再异步 `Stop/Dispose`。
+4. 为 PGM 音频和视频建立统一的音频输出协调器，记录当前 owner；新播放器启动前释放/静音旧 owner，避免设备被多个 LibVLC 实例抢占。
+5. 增加 `media.log` 记录每次 `Play`、`Stop`、`SetAudioOutput`、`SetOutputDevice`、PVW 预览创建/释放和 owner，复测时确认是否存在并发音频 owner。
+6. 若确认是 WASAPI 独占导致，提供“共享模式/独占模式”设置或默认使用 DirectSound/WaveOut 共享输出，并在切换设备时只影响当前 owner。
+
+**验收标准：**
+
+- MP3 播放期间编辑/保存一个新的 MP4 节目，MP3 声音不中断，进度继续；保存后仍能正常播放其它音频和视频。
+- 连续切换 10 次以上 MP3/MP4/PVW 预览，音频不卡顿、不重叠、不出现全局静音。
+- 退出并重新进入不再是恢复声音的必要手段。
+- `media.log` 能看出当前音频 owner 和旧播放器释放顺序。
+
+## v261210D 实施记录（2026-12-21）
+
+- PGM 标题/状态栏固定 `Height=72`，状态面板固定 `Height=53`；`PgmStatusDetail` 限高两行，完整信息生成多行 ToolTip，悬停显示 60 秒。画面行继续使用 `Height="*"`，不再被动态文本撑高。
+- `AudioOutputCatalog.Apply()` 移除，统一为 `ConfigureMedia()`：在 `Media` 上按素材写入 `:aout`/`:audio-device`，不再修改正在播放播放器的输出或全局设备状态。已保存的音频输出设备从下一次播放/重播生效，状态栏明确提示。
+- PVW 视频媒体增加 `:no-audio`；PVW 播放器统一 `Volume=0/Mute=true`，只有音频节目用户点击 ▶ 时显式解除静音。PVW 暂停/定位/停止重新静音；PGM 有正在输出的音频或可听视频时拒绝 PVW 预听，避免 BUS 抢占。
+- `ApplyAudioSettingsToExistingPlayers()` 不再遍历视频/PVW 播放器重设输出；全局输出设置只改变配置，不影响当前正在播放的 MP3。
+- 新增 `MediaPlayerRelease`：先 `Volume=0`、`Mute=true`，再在独立后台线程 `Stop/Dispose`，用于 PGM 音频、视频、PVW 和测试音。音频切换前最多等待旧播放器静音 350ms，不能为等待 `Stop` 无限阻塞 UI；旧播放器静音等待超时写日志。
+- `media.log` 新增素材输出配置、PVW 可听状态、静音等待、退出音频总线与释放 owner 记录，便于实机区分音频竞争和正常混音。
+- 验收重点：MP3 连续播放时编辑 PVW MP4 并回车；反复切换 MP3/MP4；PVW 音频播放、暂停、定位和停止；PGM 播放期间 PVW 预听必须静音；检查 10 次操作后 PGM 画面尺寸及 16:9 比例保持稳定。

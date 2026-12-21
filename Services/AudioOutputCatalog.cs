@@ -60,36 +60,29 @@ public static class AudioOutputCatalog
             : $"{ModuleLabel(module)} · {settings.AudioOutputDevice}";
     }
 
-    public static bool Apply(MediaPlayer player, AppSettings settings, string owner)
+    /// <summary>
+    /// 输出设备只配置到新素材上，不修改当前播放器或全局音频状态。
+    /// LibVLC 3 的 SetOutputDevice 会立即切换输出；PVW、续播视频和测试音
+    /// 同时调用它时，可能抢占或重置 PGM 音频设备。
+    /// </summary>
+    public static void ConfigureMedia(Media media, AppSettings settings, string owner)
     {
         var module = string.IsNullOrWhiteSpace(settings.AudioOutputModule) ? "auto" : settings.AudioOutputModule;
-        var applied = true;
-        try
+        if (!string.Equals(module, "auto", StringComparison.OrdinalIgnoreCase))
         {
-            if (!string.Equals(module, "auto", StringComparison.OrdinalIgnoreCase))
+            if (Modules.Any(item => string.Equals(item.Module, module, StringComparison.OrdinalIgnoreCase)))
             {
-                applied = player.SetAudioOutput(module);
-                MediaLogService.Write($"音频输出设置：{owner} module={module} result={applied}");
+                media.AddOption($":aout={module}");
             }
-            if (!string.IsNullOrWhiteSpace(settings.AudioOutputDevice))
+            else
             {
-                player.SetOutputDevice(settings.AudioOutputDevice,
-                    string.Equals(module, "auto", StringComparison.OrdinalIgnoreCase) ? null : module);
-                MediaLogService.Write($"音频设备设置：{owner} module={module} device={settings.AudioOutputDevice}");
+                MediaLogService.Write($"忽略未知音频输出模块：{owner} module={module}");
             }
         }
-        catch (Exception ex)
-        {
-            applied = false;
-            MediaLogService.Write($"音频输出设置异常：{owner} module={module} device={settings.AudioOutputDevice}，" +
-                                  $"{ex.GetType().Name}: {ex.Message}");
-        }
-
-        // 这里不能再同步读取 player.Volume/Mute/State/OutputDevice。
-        // 这些属性是 LibVLC 的同步 P/Invoke；视频输出或音频设备正在初始化时，
-        // 读取它们可能长时间不返回。音频设置必须只负责“设置”，状态由事件缓存负责。
-        MediaLogService.Write($"音频输出设置完成：{owner} module={module}");
-        return applied;
+        if (!string.IsNullOrWhiteSpace(settings.AudioOutputDevice))
+            media.AddOption($":audio-device={settings.AudioOutputDevice}");
+        MediaLogService.Write($"音频输出配置（仅本素材）：{owner} module={module} " +
+                              $"device={(string.IsNullOrWhiteSpace(settings.AudioOutputDevice) ? "默认" : settings.AudioOutputDevice)}");
     }
 
     public static string ModuleLabel(string module) => module.ToLowerInvariant() switch

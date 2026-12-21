@@ -67,6 +67,7 @@ public partial class MainWindow : Window
     private MediaPlayer? _pvwPreviewPlayer;
     private MediaPlayerStateCache _pvwPreviewState = new();
     private int _pvwPreviewGeneration;
+    private bool _pvwPreviewAudible;
     private string? _pvwPreviewSceneId;
     private TimeSpan? _pvwPreviewDuration;
     private TimeSpan? _pvwSeekPosition;
@@ -287,7 +288,7 @@ public partial class MainWindow : Window
         }
         ApplyAudioSettingsToExistingPlayers();
         SaveConfiguration();
-        StatusText.Text = $"设置已保存 · 音频输出：{AudioOutputCatalog.Describe(_appSettings)}";
+        StatusText.Text = $"设置已保存 · 音频输出：{AudioOutputCatalog.Describe(_appSettings)}（下一次媒体播放生效）";
     }
 
     private void SaveConfiguration()
@@ -318,46 +319,10 @@ public partial class MainWindow : Window
         MediaLogService.Write($"LibVLC {e.Level} [{e.Module}] {e.Message}");
     }
 
-    private bool ApplyAudioSettings(MediaPlayer player, string owner) =>
-        ApplyAudioSettings(player, _appSettings, owner);
-
-    private static bool ApplyAudioSettings(MediaPlayer player, AppSettings settings, string owner)
-    {
-        var applied = AudioOutputCatalog.Apply(player, settings, owner);
-        if (applied) return true;
-
-        // 某些机器的 WASAPI 独占/驱动异常会让首选模块初始化失败。
-        // 自动尝试 DirectSound，仍失败则记录日志，由播放错误提示用户换设备。
-        try
-        {
-            if (player.SetAudioOutput("directsound"))
-            {
-                MediaLogService.Write($"音频输出回退：{owner} 首选模块失败，已切换 directsound");
-                return true;
-            }
-        }
-        catch (Exception ex)
-        {
-            MediaLogService.Write($"音频输出回退失败：{owner} {ex.GetType().Name}: {ex.Message}");
-        }
-        return false;
-    }
-
     private void ApplyAudioSettingsToExistingPlayers()
     {
         _audioPlayback.ApplySettings(_appSettings);
-        foreach (var playback in _videoPlayers.Values)
-        {
-            var player = playback.Player;
-            var settings = _appSettings;
-            _ = Task.Run(() => ApplyAudioSettings(player, settings, "PGM视频"));
-        }
-        if (_pvwPreviewPlayer is not null)
-        {
-            var preview = _pvwPreviewPlayer;
-            var settings = _appSettings;
-            _ = Task.Run(() => ApplyAudioSettings(preview, settings, "PVW预览"));
-        }
+        MediaLogService.Write("音频输出变更：不热切换任何正在播放的媒体；下一次素材绑定生效");
     }
 
     private void TestAudioOutput(AudioOutputOption option)
@@ -365,8 +330,8 @@ public partial class MainWindow : Window
         try
         {
             var path = EnsureTestToneFile();
-            _testAudioPlayer?.Stop();
-            _testAudioPlayer?.Dispose();
+            if (_testAudioPlayer is { } previousTest)
+                _ = MediaPlayerRelease.Release(previousTest, "旧测试音");
             var player = new MediaPlayer(_libVlc) { Volume = 80 };
             var testSettings = new AppSettings
             {
@@ -374,11 +339,12 @@ public partial class MainWindow : Window
                 AudioOutputDevice = option.DeviceId,
                 AudioOutputDeviceName = option.DisplayName
             };
-            AudioOutputCatalog.Apply(player, testSettings, $"测试音 · {option.DisplayName}");
+            using var media = new Media(_libVlc, path, FromType.FromPath);
+            AudioOutputCatalog.ConfigureMedia(media, testSettings, $"测试音 · {option.DisplayName}");
             player.EncounteredError += (_, _) =>
                 MediaLogService.Write($"测试音播放失败：{option.DisplayName}");
             _testAudioPlayer = player;
-            if (!player.Play(new Media(_libVlc, path, FromType.FromPath)))
+            if (!player.Play(media))
             {
                 MediaLogService.Write($"测试音无法开始：{option.DisplayName}");
                 StatusText.Text = $"测试音无法开始：{option.DisplayName}";
@@ -1553,7 +1519,9 @@ public partial class MainWindow : Window
         }
 
         var cue = _pvwSeekPosition ?? TimeSpan.Zero;
+        var startAudible = !startPaused && scene.IsAudioScene && !HasAudiblePgmOutput();
         StopPvwPreview();
+        _pvwPreviewAudible = startAudible;
         var generation = ++_pvwPreviewGeneration;
         PvwThumbnail.Visibility = Visibility.Collapsed;
         PvwTextPreview.Visibility = Visibility.Collapsed;
@@ -1567,7 +1535,7 @@ public partial class MainWindow : Window
             var settings = _appSettings;
             MediaLogService.Write($"PVW 播放器创建开始：{path}");
             player = await Task.Run(() =>
-                new MediaPlayer(_libVlc) { Volume = ToVlcVolume(scene.Volume) });
+                new MediaPlayer(_libVlc) { Volume = 0, Mute = true });
             MediaLogService.Write($"PVW 播放器创建完成：{path}");
             if (generation != _pvwPreviewGeneration || _pvwScene?.Id != scene.Id)
             {
@@ -1583,7 +1551,6 @@ public partial class MainWindow : Window
             PvwVideoView.MediaPlayer = player;
             PvwVideoView.Visibility = scene.IsVideoScene ? Visibility.Visible : Visibility.Collapsed;
             MediaLogService.Write($"PVW 视图已挂载：{path} video={scene.IsVideoScene}");
-            _ = Task.Run(() => ApplyAudioSettings(player, settings, "PVW预览"));
 
             player.EncounteredError += (_, _) => Dispatcher.BeginInvoke(new Action(() =>
             {
@@ -1616,6 +1583,8 @@ public partial class MainWindow : Window
                     {
                         if (cue > TimeSpan.Zero) player.Time = (long)cue.TotalMilliseconds;
                         if (startPaused) player.Pause();
+                        if (startAudible)
+                            SetPvwPreviewAudible(player, scene.Id, generation, true);
                     }
                     catch (Exception ex)
                     {
@@ -1633,7 +1602,13 @@ public partial class MainWindow : Window
                 }
             };
 
-            var played = await Task.Run(() => player.Play(new Media(_libVlc, path, FromType.FromPath)));
+            var played = await Task.Run(() =>
+            {
+                using var media = new Media(_libVlc, path, FromType.FromPath);
+                if (!scene.IsAudioScene) media.AddOption(":no-audio");
+                AudioOutputCatalog.ConfigureMedia(media, settings, $"PVW预览 · {scene.Id} · {(startAudible ? "预听" : "静音")}");
+                return player.Play(media);
+            });
             if (generation != _pvwPreviewGeneration || !ReferenceEquals(_pvwPreviewPlayer, player))
                 return;
             if (!played)
@@ -1647,12 +1622,12 @@ public partial class MainWindow : Window
             if (scene.IsAudioScene)
             {
                 PvwPlaceholderText.Text = startPaused
-                    ? "音频预览已就绪 · 点击 ▶ 预听"
-                    : "音频预览播放中";
+                    ? "音频预览已就绪 · 默认静音，点击 ▶ 预听"
+                    : startAudible ? "音频预听播放中" : "PGM 正在输出音频 · PVW 预听保持静音";
                 PvwPlaceholderText.Visibility = startPaused ? Visibility.Visible : Visibility.Collapsed;
             }
             MediaLogService.Write($"PVW 预览开始：{path} · 输出={AudioOutputCatalog.Describe(_appSettings)} · " +
-                                  $"volume={ToVlcVolume(scene.Volume)}");
+                                  $"audible={startAudible} video={scene.IsVideoScene}");
         }
         catch (Exception ex)
         {
@@ -1671,31 +1646,54 @@ public partial class MainWindow : Window
         var player = _pvwPreviewPlayer;
         _pvwPreviewPlayer = null;
         _pvwPreviewSceneId = null;
+        _pvwPreviewAudible = false;
         _pvwPreviewState = new MediaPlayerStateCache();
         PvwVideoView.MediaPlayer = null;
         PvwVideoView.Visibility = Visibility.Collapsed;
         if (player is not null) DisposePreviewPlayer(player);
     }
 
-    private static void DisposePreviewPlayer(MediaPlayer player) =>
+    private static void DisposePreviewPlayer(MediaPlayer player)
+    {
+        _ = MediaPlayerRelease.Release(player, "PVW 预览");
+    }
+
+    private bool HasAudiblePgmOutput()
+    {
+        if (_activeAudioScene is not null && (_audioPlayback.IsPlaying || _audioPlayback.IsLoading))
+            return true;
+        foreach (var (sceneId, playback) in _videoPlayers)
+        {
+            if (!playback.State.IsPlaying) continue;
+            var scene = _scenes.FirstOrDefault(item => item.Id == sceneId);
+            if (scene is null || _activeVisualScene?.Id == sceneId || scene.VideoAudioToBus)
+                return true;
+        }
+        return false;
+    }
+
+    private void SetPvwPreviewAudible(MediaPlayer player, string sceneId, int generation, bool audible)
+    {
         _ = Task.Run(() =>
         {
             try
             {
-                MediaLogService.Write("PVW 预览释放开始");
-                player.Stop();
+                if (generation != Volatile.Read(ref _pvwPreviewGeneration) ||
+                    !ReferenceEquals(Volatile.Read(ref _pvwPreviewPlayer), player)) return;
+                var scene = _scenes.FirstOrDefault(item => item.Id == sceneId);
+                if (audible && (scene is null || !scene.IsAudioScene))
+                    audible = false;
+                var volume = audible ? ToVlcVolume(scene?.Volume ?? 1) : 0;
+                player.Volume = volume;
+                player.Mute = !audible;
+                MediaLogService.Write($"PVW 预览音频：{sceneId} audible={audible} volume={volume}");
             }
             catch (Exception ex)
             {
-                MediaLogService.Write($"PVW 预览释放异常：{ex.GetType().Name}: {ex.Message}");
-            }
-            finally
-            {
-                try { player.Dispose(); }
-                catch (Exception ex) { MediaLogService.Write($"PVW 预览 Dispose 异常：{ex.GetType().Name}: {ex.Message}"); }
-                MediaLogService.Write("PVW 预览释放完成");
+                MediaLogService.Write($"PVW 预览静音设置失败：{ex.GetType().Name}: {ex.Message}");
             }
         });
+    }
 
     private void UpdatePvwProgressDisplay(TimeSpan time, TimeSpan? duration)
     {
@@ -1712,10 +1710,12 @@ public partial class MainWindow : Window
     {
         if (_pvwScene is null) return;
         _pvwSeekPosition = position;
+        _pvwPreviewAudible = false;
         if (_pvwPreviewPlayer is not null)
         {
             var player = _pvwPreviewPlayer;
             var target = Math.Max(0, (long)position.TotalMilliseconds);
+            SetPvwPreviewAudible(player, _pvwPreviewSceneId ?? _pvwScene.Id, _pvwPreviewGeneration, false);
             _ = Task.Run(() =>
             {
                 try
@@ -1929,6 +1929,7 @@ public partial class MainWindow : Window
             PgmStatusTitle.Text = "黑场";
             AddInfoLine(PgmStatusMeta, "状态  ", "输出保持黑场，演播模式未退出", RedBrush);
             AddInfoLine(PgmStatusDetail, "恢复  ", $"按 {_appSettings.BlackoutShortcut} 或场景快捷键", YellowBrush);
+            UpdatePgmStatusTooltip();
             return;
         }
 
@@ -1974,6 +1975,21 @@ public partial class MainWindow : Window
 
         if (_activeAudioScene is not null)
             AddInfoLine(PgmStatusDetail, "音频  ", _activeAudioScene.Name, CyanBrush);
+        UpdatePgmStatusTooltip();
+    }
+
+    private void UpdatePgmStatusTooltip()
+    {
+        var text = new System.Text.StringBuilder();
+        foreach (var inline in PgmStatusDetail.Inlines)
+        {
+            if (inline is LineBreak) text.AppendLine();
+            else if (inline is Run run) text.Append(run.Text);
+        }
+        var details = text.ToString().TrimEnd();
+        PgmStatusPanel.ToolTip = details.Length == 0
+            ? $"PGM · {PgmStatusTitle.Text}"
+            : $"PGM · {PgmStatusTitle.Text}\n\n{details}";
     }
 
     private static void AddInfoLine(TextBlock target, string label, string value, Brush valueBrush)
@@ -2416,7 +2432,7 @@ public partial class MainWindow : Window
             var volume = audible ? ToVlcVolume(e.NewValue) : 0;
             _ = Task.Run(() => { try { player.Volume = volume; } catch { } });
         }
-        if (_pvwPreviewPlayer is not null)
+        if (_pvwPreviewPlayer is not null && _pvwPreviewAudible && _pvwScene.IsAudioScene)
         {
             var preview = _pvwPreviewPlayer;
             var volume = ToVlcVolume(e.NewValue);
@@ -2440,6 +2456,13 @@ public partial class MainWindow : Window
     private void PvwPause_OnClick(object sender, RoutedEventArgs e)
     {
         if (_pvwScene is null) return;
+        var audioPreviewPlaying = _pvwPreviewPlayer is not null &&
+                                  _pvwPreviewAudible && _pvwPreviewState.IsPlaying;
+        if (_pvwScene.IsAudioScene && !audioPreviewPlaying && HasAudiblePgmOutput())
+        {
+            StatusText.Text = "PGM 正在输出音频/视频，PVW 预听已保持静音；请先停止 PGM 音频再预听，避免抢占音频设备。";
+            return;
+        }
         if (_pvwPreviewPlayer is not null)
         {
             var preview = _pvwPreviewPlayer;
@@ -2447,6 +2470,9 @@ public partial class MainWindow : Window
             if (wasPlaying)
             {
                 _pvwSeekPosition = TimeSpan.FromMilliseconds(Math.Max(0, _pvwPreviewState.TimeMs));
+                _pvwPreviewAudible = false;
+                SetPvwPreviewAudible(preview, _pvwPreviewSceneId ?? _pvwScene.Id,
+                    _pvwPreviewGeneration, false);
                 _ = Task.Run(() => { try { preview.Pause(); } catch { } });
                 StatusText.Text = $"PVW 预览暂停：{_pvwScene.Name}";
             }
@@ -2454,18 +2480,23 @@ public partial class MainWindow : Window
             {
                 var length = _pvwPreviewState.LengthMs;
                 var time = _pvwPreviewState.TimeMs;
+                var previewScene = _pvwScene;
+                var previewGeneration = _pvwPreviewGeneration;
                 _ = Task.Run(() =>
                 {
                     try
                     {
                         if (length > 0 && time >= length - 500) preview.Time = 0;
                         preview.Play();
+                        if (previewScene.IsAudioScene)
+                            SetPvwPreviewAudible(preview, previewScene.Id, previewGeneration, true);
                     }
                     catch (Exception ex)
                     {
                         MediaLogService.Write($"PVW 预览继续失败：{ex.GetType().Name}: {ex.Message}");
                     }
                 });
+                _pvwPreviewAudible = previewScene.IsAudioScene;
                 StatusText.Text = $"PVW 预览播放：{_pvwScene.Name}（可拖动进度条定位）";
             }
             UpdateMediaButtonLabels();
@@ -3402,17 +3433,12 @@ public partial class MainWindow : Window
             }
             else
             {
-                var settings = _appSettings;
                 MediaLogService.Write($"视频播放器创建开始：{path}");
                 var player = await Task.Run(() => new MediaPlayer(_libVlc));
                 MediaLogService.Write($"视频播放器创建完成：{path}");
                 if (_activeVisualScene?.Id != scene.Id)
                 {
-                    _ = Task.Run(() =>
-                    {
-                        try { player.Dispose(); }
-                        catch (Exception ex) { MediaLogService.Write($"视频预创建释放异常：{ex.GetType().Name}: {ex.Message}"); }
-                    });
+                    _ = MediaPlayerRelease.Release(player, $"过期视频预创建 · {scene.Id}");
                     return;
                 }
                 var view = new VideoView
@@ -3448,9 +3474,6 @@ public partial class MainWindow : Window
                 _videoPlayers[scene.Id] = playback;
                 VideoPlayerHost.Children.Add(view);
                 MediaLogService.Write($"视频视图已加入：{path}");
-                // 音频输出设置不能挡住视频视图创建和 Play()。即使设备初始化卡住，
-                // 画面也应先显示；设置失败只写日志，由播放错误提示用户换设备。
-                _ = Task.Run(() => ApplyAudioSettings(player, settings, "PGM视频"));
             }
 
             if (_activeVisualScene?.Id != scene.Id)
@@ -3476,13 +3499,11 @@ public partial class MainWindow : Window
                     // Play() 不会自动知道要播放哪个文件。旧版在这里调用
                     // player.Play(new Media(...))，v261210A 异步化时漏掉了媒体对象，
                     // 导致 PGM 没有画面、进度条不动。缓存播放器重播同样需要重新绑定。
-                    var media = new Media(_libVlc, path, FromType.FromPath);
+                    using var media = new Media(_libVlc, path, FromType.FromPath);
+                    AudioOutputCatalog.ConfigureMedia(media, _appSettings, $"PGM视频 · {scene.Id}");
                     MediaLogService.Write($"视频媒体绑定：{path}");
                     if (!playerToPlay.Play(media))
-                    {
-                        media.Dispose();
                         return false;
-                    }
                     if (resume >= 0) playerToPlay.Time = resume;
                     return true;
                 }
@@ -3580,24 +3601,7 @@ public partial class MainWindow : Window
         if (_videoPlayers.TryGetValue(sceneId, out var current) && ReferenceEquals(current, playback))
             _videoPlayers.Remove(sceneId);
         var player = playback.Player;
-        _ = Task.Run(() =>
-        {
-            try
-            {
-                MediaLogService.Write($"视频释放开始：{sceneId}");
-                player.Stop();
-            }
-            catch (Exception ex)
-            {
-                MediaLogService.Write($"视频 Stop 异常：{sceneId} {ex.GetType().Name}: {ex.Message}");
-            }
-            finally
-            {
-                try { player.Dispose(); }
-                catch (Exception ex) { MediaLogService.Write($"视频 Dispose 异常：{sceneId} {ex.GetType().Name}: {ex.Message}"); }
-                MediaLogService.Write($"视频释放完成：{sceneId}");
-            }
-        });
+        _ = MediaPlayerRelease.Release(player, $"PGM视频 · {sceneId}");
     }
 
     private void StopAudioPlayer()
